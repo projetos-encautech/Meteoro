@@ -1,38 +1,59 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+
+function parseHorasParaMs(horas) {
+  if (!horas || typeof horas !== 'string') return 0;
+
+  const partes = horas.split(':').map((parte) => parseInt(parte, 10) || 0);
+  const h = partes[0] || 0;
+  const m = partes[1] || 0;
+  const s = partes[2] || 0;
+
+  return ((h * 60 + m) * 60 + s) * 1000;
+}
+
+function formatarDuracao(ms) {
+  const tempoValido = Math.max(0, ms);
+  const totalSegundos = Math.floor(tempoValido / 1000);
+
+  const horasf = Math.floor(totalSegundos / 3600);
+  const minutos = Math.floor((totalSegundos % 3600) / 60);
+  const segundos = totalSegundos % 60;
+
+  return [horasf, minutos, segundos]
+    .map((valor) => String(valor).padStart(2, '0'))
+    .join(':');
+}
 
 function Relogio({ horas, Entrada }) {
-    const partesHora = horas.split(':');
-    const horasEmMilissegundos = parseInt(partesHora[0]) * 60 * 60 * 1000;
-    const minutosEmMilissegundos = parseInt(partesHora[1]) * 60 * 1000;
-    const segundosEmMilissegundos = parseInt(partesHora[2]) * 1000;
-    const MilisTotais = horasEmMilissegundos + minutosEmMilissegundos + segundosEmMilissegundos;
+  const milisTotais = useMemo(() => parseHorasParaMs(horas), [horas]);
+  const entradaMs = useMemo(() => {
+    const parsed = Entrada ? new Date(Entrada).getTime() : Date.now();
+    return Number.isNaN(parsed) ? Date.now() : parsed;
+  }, [Entrada]);
 
-    const entrada = new Date(Entrada);
-    const [diff, setDiff] = useState(new Date() - entrada + MilisTotais);
+  const calcularDiff = useCallback(
+    () => Date.now() - entradaMs + milisTotais,
+    [entradaMs, milisTotais]
+  );
 
-    var diffHoras = diff / (1000 * 60 * 60);
-    var horasf = Math.floor(diffHoras);
-    var minutos = Math.floor((diffHoras - horasf) * 60);
-    var segundos = Math.floor(((diffHoras - horasf) * 60 - minutos) * 60);
+  const [diff, setDiff] = useState(calcularDiff);
 
-    var horaFormatada = `${String(horasf).padStart(2, '0')}:${String(minutos).padStart(2, '0')}:${String(segundos).padStart(2, '0')}`;
+  useEffect(() => {
+    setDiff(calcularDiff());
+    const timerID = setInterval(() => {
+      setDiff(calcularDiff());
+    }, 1000);
 
-    const [hora, setHora] = useState(horaFormatada);
+    return () => clearInterval(timerID);
+  }, [calcularDiff]);
 
-    useEffect(() => {
-        const timerID = setInterval(() => tick(), 1000);
-        return () => clearInterval(timerID);
-    }, []);
+  const horaFormatada = formatarDuracao(diff);
 
-    const tick = () => {
-        setDiff(new Date() - entrada + MilisTotais);
-    };
-
-    return (
-        <div>
-            <h2>{horaFormatada}</h2>
-        </div>
-    );
+  return (
+    <div>
+      <h2>{horaFormatada}</h2>
+    </div>
+  );
 }
 
 export default Relogio;

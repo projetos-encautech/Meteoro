@@ -6,6 +6,7 @@ import { styled } from "@mui/material/styles";
 import { Typography } from "@mui/material";
 import axios from "axios";
 
+const API_URL = "https://meteoro-mxev.onrender.com";
 
 const titleFontSize = "1rem";
 const subtitleFontSize = "0.75rem";
@@ -48,13 +49,12 @@ function CardHorasFeita() {
 
   const fetchData = async () => {
     try {
-      const response = await axios.get('http://15.228.155.72:8081/ranking-membros');
+      const response = await axios.get(`${API_URL}/ranking-membros`);
       setUserData(response.data);
     } catch (error) {
-      console.error('Erro ao buscar dados da API:', error);
+      console.error("Erro ao buscar dados da API:", error);
     }
   };
-
 
   return (
     <>
@@ -67,16 +67,21 @@ function CardHorasFeita() {
           bgcolor={"#f5f5f5"}
           borderRadius={4}
           sx={{
-            alignItems: "center", marginY: 1.0,marginX:2.0, boxShadow:
+            alignItems: "center",
+            marginY: 1.0,
+            marginX: 2.0,
+            boxShadow:
               "0 2px 4px -2px rgba(0,0,0,0.24), 0 4px 24px -2px rgba(0, 0, 0, 0.2)",
           }}
           key={user.Id}
         >
           <Box>
             <Avatar
-              src={''}
+              src={""}
               sx={{ borderRadius: 3, width: 48, height: 48 }}
-            >E</Avatar>
+            >
+              E
+            </Avatar>
           </Box>
           <div sx={{ flex: "auto" }} useStyles={tutorInfoStyles}>
             <Typography>{user.Nome}</Typography>

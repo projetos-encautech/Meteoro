@@ -1,9 +1,5 @@
 import React, { useState, useEffect } from "react";
 import Card from '@mui/material/Card';
-import CardActions from '@mui/material/CardActions';
-import CardContent from '@mui/material/CardContent';
-import CardHeader from '@mui/material/CardHeader';
-import CardMedia from '@mui/material/CardMedia';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
 import Avatar from '@mui/material/Avatar';
@@ -12,9 +8,13 @@ import Divider from "@mui/material/Divider";
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 import axios from "axios";
-import { orange } from '@mui/material/colors';
 
 import Relogio from "./Relogio";
+
+const API_URL = "https://meteoro-mxev.onrender.com";
+const titleFontSize = "1rem";
+const subtitleFontSize = "0.75rem";
+const family = "'Open Sans', sans-serif";
 
 const theme = createTheme({
   palette: {
@@ -100,51 +100,26 @@ function CardPresenca() {
   */
   const [userData, setUserData] = useState([]);
 
-  //const [latitude, setLatitude] = useState(null);
-  //const [longitude, setLongitude] = useState(null);
-  //const [error, setError] = useState(null);
-
   useEffect(() => {
-    //const getLocation = () => {
-    //  if (navigator.geolocation) {
-    //    navigator.geolocation.getCurrentPosition(
-    //      position => {
-    //        setLatitude(position.coords.latitude.toFixed(3));
-    //        setLongitude(position.coords.longitude.toFixed(3));
-    //      },
-    //      error => {
-    //        setError(error.message);
-    //      }
-    //    );
-    //  } else {
-    //    setError('Geolocation is not supported by this browser.');
-    //  }
-    //};
-    //getLocation();
     fetchData();
   }, []);
 
   const fetchData = async () => {
     try {
-      const response = await axios.get('http://15.228.155.72:8081/membros-presentes');
+      const response = await axios.get(`${API_URL}/membros-presentes`);
       setUserData(response.data);
     } catch (error) {
       console.error('Erro ao buscar dados da API:', error);
     }
   };
 
-
   function handleSair(event) {
-    //if(latitude === -21.533 && longitude === -42.635){
     event.preventDefault();
     const Id = event.currentTarget.dataset.userId;
-    axios.post('http://15.228.155.72:8081/marcar-saida', { Id }).then(res => {
-      location.reload();
+    axios.post(`${API_URL}/marcar-saida`, { Id }).then(() => {
+      window.location.reload();
     })
       .catch(err => console.log(err));
-    //}else{
-    //  alert('É necessario estar na sede')
-    //}
   }
 
   return (
@@ -163,17 +138,14 @@ function CardPresenca() {
               boxShadow:
                 "0 2px 4px -2px rgba(0,0,0,0.24), 0 4px 24px -2px rgba(0, 0, 0, 0.2)",
             }}
-
             key={user.Id}
           >
-
             <Box
               display="flex"
               p={1.5}
               maxWidth={350}
               gap={1}
-              sx={{ alignItems: "center", marginTop: 2.0, }}
-              key={user.Id}
+              sx={{ alignItems: "center", marginTop: 2.0 }}
             >
               <Box>
                 <Avatar
@@ -271,11 +243,8 @@ function CardPresenca() {
           </Card>
         </ThemeProvider>
       ))}
-
     </>
   );
-
-
 }
 
 export default CardPresenca;
