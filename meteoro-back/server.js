@@ -144,6 +144,50 @@ function formatarEntradaBrasilia(dataEntrada) {
     }
 }
 
+function formatarDataBR(dataIso) {
+    if (!dataIso) return '';
+    const partes = String(dataIso).slice(0, 10).split('-');
+    return partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : String(dataIso);
+}
+
+function obterIntervaloSemanaBrasilia(dataReferencia = new Date()) {
+    const partes = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+    }).formatToParts(dataReferencia);
+
+    const map = {};
+    partes.forEach((p) => {
+        map[p.type] = p.value;
+    });
+
+    const dataBrasilia = new Date(`${map.year}-${map.month}-${map.day}T12:00:00Z`);
+    const diaSemana = dataBrasilia.getUTCDay(); // 0 = Dom, 1 = Seg ... 6 = Sab
+    const diffSegunda = diaSemana === 0 ? -6 : 1 - diaSemana;
+
+    const segunda = new Date(dataBrasilia);
+    segunda.setUTCDate(dataBrasilia.getUTCDate() + diffSegunda);
+
+    const domingo = new Date(segunda);
+    domingo.setUTCDate(segunda.getUTCDate() + 6);
+
+    const semanaInicio = segunda.toISOString().slice(0, 10);
+    const semanaFim = domingo.toISOString().slice(0, 10);
+    const hojeStr = `${map.year}-${map.month}-${map.day}`;
+
+    return { semanaInicio, semanaFim, hojeStr };
+}
+
+function formatarSegundosParaHHMMSS(totalSegundos) {
+    const segs = Math.max(0, Math.floor(Number(totalSegundos) || 0));
+    const h = Math.floor(segs / 3600);
+    const m = Math.floor((segs % 3600) / 60);
+    const s = segs % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 function autenticarAdmin(adminEmail, adminSenha, callback) {
     const emailLimpo = String(adminEmail || '').trim().toLowerCase();
     const senhaTexto = String(adminSenha || '');
@@ -196,6 +240,200 @@ async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
             timeout: 15000,
         }
     );
+}
+
+function buscarDadosSemanaisMembros(callback) {
+    const { semanaInicio, semanaFim, hojeStr } = obterIntervaloSemanaBrasilia();
+
+    const sql = `
+        SELECT
+            u.Id,
+            u.Nome,
+            u.Email,
+            u.Cargo,
+            u.horas,
+            u.ultima_meta_notificada_semana,
+            COALESCE((
+                SELECT SUM(
+                    LEAST(
+                        GREATEST(TIMESTAMPDIFF(SECOND, h.Entrada, h.Saida), 0),
+                        12 * 3600
+                    )
+                )
+                FROM Horarios h
+                WHERE h.IdUsuario = u.Id
+                  AND h.Saida IS NOT NULL
+                  AND h.Saida > h.Entrada
+                  AND DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) BETWEEN ? AND ?
+            ), 0) AS segundos_fechados_semana,
+            COALESCE((
+                SELECT SUM(
+                    LEAST(
+                        GREATEST(TIMESTAMPDIFF(SECOND, h.Entrada, NOW()), 0),
+                        12 * 3600
+                    )
+                )
+                FROM Horarios h
+                WHERE h.IdUsuario = u.Id
+                  AND h.Saida IS NULL
+                  AND DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) BETWEEN ? AND ?
+            ), 0) AS segundos_aberto_semana,
+            COALESCE((
+                SELECT sm.meta_horas
+                FROM SemanasMeta sm
+                WHERE sm.semana_inicio = ?
+                LIMIT 1
+            ), 4) AS meta_configurada,
+            (
+                SELECT sm.motivo
+                FROM SemanasMeta sm
+                WHERE sm.semana_inicio = ?
+                LIMIT 1
+            ) AS motivo_semana,
+            EXISTS(
+                SELECT 1
+                FROM PeriodosFerias pf
+                WHERE (pf.IdUsuario IS NULL OR pf.IdUsuario = u.Id)
+                  AND ? BETWEEN pf.data_inicio AND pf.data_fim
+            ) AS em_ferias,
+            (
+                SELECT pf.descricao
+                FROM PeriodosFerias pf
+                WHERE (pf.IdUsuario IS NULL OR pf.IdUsuario = u.Id)
+                  AND ? BETWEEN pf.data_inicio AND pf.data_fim
+                ORDER BY pf.IdUsuario DESC
+                LIMIT 1
+            ) AS descricao_ferias
+        FROM Usuario u
+        ORDER BY u.horas DESC
+    `;
+
+    db.query(
+        sql,
+        [semanaInicio, semanaFim, semanaInicio, semanaFim, semanaInicio, semanaInicio, hojeStr, hojeStr],
+        (err, data) => {
+            if (err) {
+                return callback(err, null);
+            }
+
+            const resultado = (data || []).map((row) => {
+                const emFerias = Number(row.em_ferias) === 1;
+                const metaHoras = emFerias ? 0 : Number(row.meta_configurada ?? 4);
+                const segundosFechados = Number(row.segundos_fechados_semana || 0);
+                const segundosAberto = Number(row.segundos_aberto_semana || 0);
+                const segundosSemana = segundosFechados + segundosAberto;
+                const cumpridaSemana = segundosSemana >= metaHoras * 3600;
+                const jaNotificadoSemana =
+                    row.ultima_meta_notificada_semana &&
+                    String(row.ultima_meta_notificada_semana).slice(0, 10) === semanaInicio;
+
+                return {
+                    Id: row.Id,
+                    Nome: row.Nome,
+                    Email: row.Email,
+                    Cargo: row.Cargo,
+                    horas: row.horas,
+                    semana_inicio: semanaInicio,
+                    semana_fim: semanaFim,
+                    horas_semana: formatarSegundosParaHHMMSS(segundosSemana),
+                    horas_fechadas_semana: formatarSegundosParaHHMMSS(segundosFechados),
+                    horas_aberto_semana: formatarSegundosParaHHMMSS(segundosAberto),
+                    segundos_semana: segundosSemana,
+                    segundos_fechados_semana: segundosFechados,
+                    segundos_aberto_semana: segundosAberto,
+                    meta_semanal_horas: metaHoras,
+                    motivo_semana: emFerias ? (row.descricao_ferias || 'Período de férias') : (row.motivo_semana || null),
+                    em_ferias: emFerias,
+                    cumprida_semana: cumpridaSemana,
+                    ja_notificado_semana: jaNotificadoSemana,
+                };
+            });
+
+            return callback(null, resultado);
+        }
+    );
+}
+
+let verificacaoMetasEmAndamento = false;
+
+async function verificarENotificarMetasSemanais(callback) {
+    if (verificacaoMetasEmAndamento) {
+        if (callback) callback();
+        return;
+    }
+
+    verificacaoMetasEmAndamento = true;
+
+    buscarDadosSemanaisMembros(async (err, membros) => {
+        if (err) {
+            console.error('Erro ao consultar metas semanais para notificação:', err.code || err.message);
+            verificacaoMetasEmAndamento = false;
+            if (callback) callback();
+            return;
+        }
+
+        const elegiveis = (membros || []).filter(
+            (m) =>
+                !m.em_ferias &&
+                Number(m.meta_semanal_horas) > 0 &&
+                m.cumprida_semana &&
+                !m.ja_notificado_semana &&
+                m.Email
+        );
+
+        for (const membro of elegiveis) {
+            try {
+                // Trava atômica por semana para não enviar duas vezes
+                const lockResult = await new Promise((resolve, reject) => {
+                    const sqlLock = `
+                        UPDATE Usuario
+                        SET ultima_meta_notificada_semana = ?
+                        WHERE Id = ?
+                          AND (ultima_meta_notificada_semana IS NULL OR ultima_meta_notificada_semana <> ?)
+                    `;
+                    db.query(sqlLock, [membro.semana_inicio, membro.Id, membro.semana_inicio], (upErr, resUp) => {
+                        if (upErr) return reject(upErr);
+                        resolve(resUp);
+                    });
+                });
+
+                if (lockResult && lockResult.affectedRows > 0) {
+                    const totalFormatado = formatarSegundosParaHHMMSS(membro.segundos_semana);
+                    const cumpridasFormatado = formatarSegundosParaHHMMSS(membro.segundos_fechados_semana);
+                    const abertoFormatado = formatarSegundosParaHHMMSS(membro.segundos_aberto_semana);
+                    const periodoBR = `${formatarDataBR(membro.semana_inicio)} a ${formatarDataBR(membro.semana_fim)}`;
+
+                    await enviarEmailBrevo({
+                        toEmail: membro.Email,
+                        toName: membro.Nome,
+                        subject: `Meta semanal cumprida (${membro.meta_semanal_horas}h) - Meteoro (Encautech)`,
+                        htmlContent: `
+                            <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                                <h2>Meta Semanal Cumprida - Meteoro</h2>
+                                <p>Olá, <strong>${membro.Nome}</strong>.</p>
+                                <p>Você atingiu a meta semanal de <strong>${membro.meta_semanal_horas}h</strong> referente à semana de <strong>${periodoBR}</strong>.</p>
+                                <ul>
+                                    <li><strong>Total contabilizado na semana (cumpridas + em aberto):</strong> ${totalFormatado}</li>
+                                    <li><strong>Horas já encerradas na semana:</strong> ${cumpridasFormatado}</li>
+                                    <li><strong>Horas em ponto aberto no momento:</strong> ${abertoFormatado}</li>
+                                    <li><strong>Total acumulado geral:</strong> ${membro.horas || '00:00:00'}</li>
+                                </ul>
+                                ${membro.motivo_semana ? `<p><strong>Observação da semana:</strong> ${membro.motivo_semana}</p>` : ''}
+                                <p>Parabéns pelo comprometimento na Encautech!</p>
+                            </div>
+                        `,
+                    });
+
+                    console.log(`E-mail de meta semanal enviada para ${membro.Email} (${membro.semana_inicio})`);
+                }
+            } catch (mailErr) {
+                console.error(`Erro ao enviar e-mail de meta para ${membro.Email}:`, mailErr.response?.data || mailErr.message);
+            }
+        }
+
+        verificacaoMetasEmAndamento = false;
+        if (callback) callback();
+    });
 }
 
 let limpezaEmAndamento = false;
@@ -288,8 +526,10 @@ app.get('/health', (req, res) => {
             console.error('Healthcheck falhou no banco:', err.code || err.message);
             return res.status(500).json({ status: 'error', db: 'disconnected' });
         }
-        // Aproveita o pulso do UptimeRobot (a cada 5 min) para encerrar e notificar pontos esquecidos após 19h
-        limparPontosExpirados();
+        // Aproveita o pulso do UptimeRobot (a cada 5 min) para encerrar pontos esquecidos e checar metas semanais
+        limparPontosExpirados(() => {
+            verificarENotificarMetasSemanais();
+        });
         return res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
     });
 });
@@ -547,6 +787,7 @@ app.post('/marcar-saida', (req, res) => {
                                 if (upErr) {
                                     return res.status(500).json({ message: 'Erro no Update Presenca no Usuario', error: upErr });
                                 }
+                                verificarENotificarMetasSemanais();
                                 return res.json('Saida marcada com sucesso');
                             });
                         });
@@ -570,10 +811,12 @@ app.get('/membros-presentes', (req, res) => {
 });
 
 app.get('/ranking-membros', (req, res) => {
-    const sql = 'SELECT Id, Nome, Email, Cargo, horas FROM Usuario ORDER BY horas DESC;';
-    db.query(sql, (err, data) => {
-        if (err) return res.status(500).json({ message: 'Erro na Consulta Ranking dos Membros', error: err });
-        return res.json(data);
+    buscarDadosSemanaisMembros((err, resultado) => {
+        if (err) {
+            return res.status(500).json({ message: 'Erro na Consulta Ranking dos Membros', error: err });
+        }
+        verificarENotificarMetasSemanais();
+        return res.json(resultado);
     });
 });
 
@@ -730,6 +973,123 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
                         ? `Adicionado +${valorLimpo} ao total de horas do membro.`
                         : `Total de horas do membro definido para ${valorLimpo}.`,
             });
+        });
+    });
+});
+
+app.post('/admin/configurar-semana', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, semanaInicio, metaHoras, motivo } = req.body;
+    const metasPermitidas = [0, 1, 2, 3, 4];
+    const metaNumero = Number(metaHoras);
+
+    if (!semanaInicio || !/^\d{4}-\d{2}-\d{2}$/.test(String(semanaInicio))) {
+        return res.status(400).json({ message: 'Informe a data de início da semana (segunda-feira) no formato YYYY-MM-DD.' });
+    }
+
+    if (!metasPermitidas.includes(metaNumero)) {
+        return res.status(400).json({ message: 'A meta semanal deve ser 0, 1, 2, 3 ou 4 horas.' });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+        const sql = `
+            INSERT INTO SemanasMeta (semana_inicio, meta_horas, motivo)
+            VALUES (?, ?, ?)
+            ON DUPLICATE KEY UPDATE meta_horas = VALUES(meta_horas), motivo = VALUES(motivo)
+        `;
+
+        db.query(sql, [semanaInicio, metaNumero, motivo ? String(motivo).trim() : null], (err) => {
+            if (err) {
+                console.error('Erro ao configurar meta semanal:', err);
+                return res.status(500).json({ message: 'Erro ao salvar configuração da semana.' });
+            }
+            return res.json({
+                message: `Meta da semana (${semanaInicio}) definida para ${metaNumero}h.`,
+            });
+        });
+    });
+});
+
+app.post('/admin/ferias', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, usuarioId, dataInicio, dataFim, descricao } = req.body;
+
+    if (!dataInicio || !dataFim || !/^\d{4}-\d{2}-\d{2}$/.test(dataInicio) || !/^\d{4}-\d{2}-\d{2}$/.test(dataFim)) {
+        return res.status(400).json({ message: 'Informe dataInicio e dataFim válidas (YYYY-MM-DD).' });
+    }
+
+    if (dataFim < dataInicio) {
+        return res.status(400).json({ message: 'A data final não pode ser anterior à data inicial.' });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+        const idUsuarioLimpo = usuarioId ? Number(usuarioId) : null;
+        const sql = 'INSERT INTO PeriodosFerias (IdUsuario, data_inicio, data_fim, descricao) VALUES (?, ?, ?, ?)';
+
+        db.query(
+            sql,
+            [idUsuarioLimpo, dataInicio, dataFim, descricao ? String(descricao).trim() : 'Férias'],
+            (err) => {
+                if (err) {
+                    console.error('Erro ao cadastrar período de férias:', err);
+                    return res.status(500).json({ message: 'Erro ao cadastrar período de férias.' });
+                }
+                return res.json({
+                    message: idUsuarioLimpo
+                        ? `Férias individuais cadastradas de ${dataInicio} até ${dataFim}.`
+                        : `Férias coletivas cadastradas de ${dataInicio} até ${dataFim}.`,
+                });
+            }
+        );
+    });
+});
+
+app.post('/admin/listar-configuracoes', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha } = req.body;
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+        db.query('SELECT * FROM SemanasMeta ORDER BY semana_inicio DESC LIMIT 12', (errS, semanas) => {
+            if (errS) return res.status(500).json({ message: 'Erro ao listar semanas configuradas.' });
+
+            const sqlFerias = `
+                SELECT pf.*, u.Nome AS NomeUsuario
+                FROM PeriodosFerias pf
+                LEFT JOIN Usuario u ON u.Id = pf.IdUsuario
+                ORDER BY pf.data_inicio DESC
+                LIMIT 20
+            `;
+            db.query(sqlFerias, (errF, ferias) => {
+                if (errF) return res.status(500).json({ message: 'Erro ao listar períodos de férias.' });
+                return res.json({
+                    semanas: semanas || [],
+                    ferias: ferias || [],
+                });
+            });
+        });
+    });
+});
+
+app.post('/admin/remover-ferias', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, feriasId } = req.body;
+
+    if (!feriasId) {
+        return res.status(400).json({ message: 'Informe o ID do período de férias.' });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+        db.query('DELETE FROM PeriodosFerias WHERE Id = ?', [Number(feriasId)], (err) => {
+            if (err) return res.status(500).json({ message: 'Erro ao remover período de férias.' });
+            return res.json({ message: 'Período de férias removido com sucesso.' });
         });
     });
 });
