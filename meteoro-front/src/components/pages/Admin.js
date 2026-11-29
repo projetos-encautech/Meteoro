@@ -19,6 +19,8 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import Checkbox from "@mui/material/Checkbox";
 import Divider from "@mui/material/Divider";
 import Grid from "@mui/material/Grid";
+import IconButton from "@mui/material/IconButton";
+import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import axios from "axios";
@@ -70,6 +72,36 @@ function formatarDataHoraBrasilia(valor) {
   }
 }
 
+function formatarDataISO(valor) {
+  if (!valor) return "-";
+  const texto = String(valor).slice(0, 10);
+  const partes = texto.split("-");
+  if (partes.length === 3) {
+    return `${partes[2]}/${partes[1]}/${partes[0]}`;
+  }
+  return texto;
+}
+
+function obterSegundaFeiraAtualBrasilia() {
+  const partes = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Sao_Paulo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+
+  const map = {};
+  partes.forEach((p) => {
+    map[p.type] = p.value;
+  });
+
+  const dataBrasilia = new Date(`${map.year}-${map.month}-${map.day}T12:00:00Z`);
+  const diaSemana = dataBrasilia.getUTCDay();
+  const diffSegunda = diaSemana === 0 ? -6 : 1 - diaSemana;
+  dataBrasilia.setUTCDate(dataBrasilia.getUTCDate() + diffSegunda);
+  return dataBrasilia.toISOString().slice(0, 10);
+}
+
 function Admin() {
   const [adminEmail, setAdminEmail] = useState("diogo.carvalho@encautech.com");
   const [adminSenha, setAdminSenha] = useState("");
@@ -77,6 +109,8 @@ function Admin() {
 
   const [registrosDia, setRegistrosDia] = useState([]);
   const [membros, setMembros] = useState([]);
+  const [semanasConfiguradas, setSemanasConfiguradas] = useState([]);
+  const [periodosFerias, setPeriodosFerias] = useState([]);
 
   const [carregandoResumo, setCarregandoResumo] = useState(false);
   const [fechandoUsuarioId, setFechandoUsuarioId] = useState(null);
@@ -86,6 +120,18 @@ function Admin() {
   const [horasAjuste, setHorasAjuste] = useState("00:00:00");
   const [modoAjuste, setModoAjuste] = useState("somar");
   const [salvandoHoras, setSalvandoHoras] = useState(false);
+
+  const [semanaInicio, setSemanaInicio] = useState(() => obterSegundaFeiraAtualBrasilia());
+  const [metaHorasSemana, setMetaHorasSemana] = useState("4");
+  const [motivoSemana, setMotivoSemana] = useState("");
+  const [salvandoSemana, setSalvandoSemana] = useState(false);
+
+  const [usuarioFeriasId, setUsuarioFeriasId] = useState("");
+  const [dataInicioFerias, setDataInicioFerias] = useState("");
+  const [dataFimFerias, setDataFimFerias] = useState("");
+  const [descricaoFerias, setDescricaoFerias] = useState("");
+  const [salvandoFerias, setSalvandoFerias] = useState(false);
+  const [removendoFeriasId, setRemovendoFeriasId] = useState(null);
 
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
 
@@ -110,21 +156,22 @@ function Admin() {
       fecharAlerta();
 
       try {
-        const [resResumo, resMembros] = await Promise.all([
-          axios.post(
-            `${API_URL}/admin/resumo-dia`,
-            {
-              adminEmail: adminEmail.trim(),
-              adminSenha,
-            },
-            { timeout: 15000 }
-          ),
+        const payloadAdmin = {
+          adminEmail: adminEmail.trim(),
+          adminSenha,
+        };
+
+        const [resResumo, resMembros, resConfigs] = await Promise.all([
+          axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
           axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
+          axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
         ]);
 
         setRegistrosDia(Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : []);
         const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
         setMembros(listaMembros);
+        setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
+        setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
         setAutenticado(true);
 
         if (!usuarioSelecionadoId && listaMembros.length > 0) {
@@ -217,6 +264,111 @@ function Admin() {
     }
   };
 
+  const handleConfigurarSemana = async (e) => {
+    e.preventDefault();
+    if (salvandoSemana) return;
+
+    if (!semanaInicio || !/^\d{4}-\d{2}-\d{2}$/.test(semanaInicio)) {
+      mostrarAlerta("warning", "Selecione uma data válida para o início da semana (segunda-feira).");
+      return;
+    }
+
+    setSalvandoSemana(true);
+    fecharAlerta();
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/admin/configurar-semana`,
+        {
+          adminEmail: adminEmail.trim(),
+          adminSenha,
+          semanaInicio,
+          metaHoras: Number(metaHorasSemana),
+          motivo: motivoSemana.trim() || null,
+        },
+        { timeout: 15000 }
+      );
+
+      mostrarAlerta("success", res.data?.message || "Meta semanal salva com sucesso.");
+      setMotivoSemana("");
+      await carregarDadosAdmin();
+    } catch (err) {
+      console.error("Erro ao configurar meta semanal:", err);
+      mostrarAlerta("error", err.response?.data?.message || "Erro ao salvar meta semanal.");
+    } finally {
+      setSalvandoSemana(false);
+    }
+  };
+
+  const handleCadastrarFerias = async (e) => {
+    e.preventDefault();
+    if (salvandoFerias) return;
+
+    if (!dataInicioFerias || !dataFimFerias) {
+      mostrarAlerta("warning", "Informe a data inicial e a data final do período de férias.");
+      return;
+    }
+
+    if (dataFimFerias < dataInicioFerias) {
+      mostrarAlerta("warning", "A data final não pode ser anterior à data inicial.");
+      return;
+    }
+
+    setSalvandoFerias(true);
+    fecharAlerta();
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/admin/ferias`,
+        {
+          adminEmail: adminEmail.trim(),
+          adminSenha,
+          usuarioId: usuarioFeriasId ? Number(usuarioFeriasId) : null,
+          dataInicio: dataInicioFerias,
+          dataFim: dataFimFerias,
+          descricao: descricaoFerias.trim() || "Férias",
+        },
+        { timeout: 15000 }
+      );
+
+      mostrarAlerta("success", res.data?.message || "Período de férias cadastrado.");
+      setDescricaoFerias("");
+      await carregarDadosAdmin();
+    } catch (err) {
+      console.error("Erro ao cadastrar férias:", err);
+      mostrarAlerta("error", err.response?.data?.message || "Erro ao cadastrar período de férias.");
+    } finally {
+      setSalvandoFerias(false);
+    }
+  };
+
+  const handleRemoverFerias = async (feriasId) => {
+    if (!feriasId || removendoFeriasId) return;
+
+    setRemovendoFeriasId(feriasId);
+    fecharAlerta();
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/admin/remover-ferias`,
+        {
+          adminEmail: adminEmail.trim(),
+          adminSenha,
+          feriasId: Number(feriasId),
+        },
+        { timeout: 15000 }
+      );
+
+      mostrarAlerta("success", res.data?.message || "Período de férias removido.");
+      await carregarDadosAdmin();
+    } catch (err) {
+      console.error("Erro ao remover férias:", err);
+      mostrarAlerta("error", err.response?.data?.message || "Erro ao remover período de férias.");
+    } finally {
+      setRemovendoFeriasId(null);
+    }
+  };
+
   const pontosAbertos = registrosDia.filter((r) => !r.Saida);
 
   return (
@@ -229,7 +381,7 @@ function Admin() {
               Administração - Meteoro
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Auditoria diária de pontos, encerramento manual e ajuste de horas (Encautech)
+              Auditoria diária, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
             </Typography>
           </Box>
           <Button variant="outlined" color="secondary" href="/presenca">
@@ -382,6 +534,224 @@ function Admin() {
                       </Grid>
                     </Grid>
                   </Box>
+                </Paper>
+              </Grid>
+            </Grid>
+
+            <Grid container spacing={3} sx={{ mb: 3 }}>
+              <Grid item xs={12} md={6}>
+                <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
+                  <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
+                    Meta Semanal (0h a 4h)
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    Ajuste a meta da semana para qualquer motivo (provas, eventos, recesso, feriado etc.). Padrão: 4h.
+                  </Typography>
+                  <Box component="form" onSubmit={handleConfigurarSemana}>
+                    <Grid container spacing={2}>
+                      <Grid item xs={12} sm={6}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          type="date"
+                          label="Segunda-feira da Semana"
+                          InputLabelProps={{ shrink: true }}
+                          value={semanaInicio}
+                          disabled={salvandoSemana}
+                          onChange={(e) => setSemanaInicio(e.target.value)}
+                        />
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="Meta da Semana"
+                          value={metaHorasSemana}
+                          disabled={salvandoSemana}
+                          onChange={(e) => setMetaHorasSemana(e.target.value)}
+                        >
+                          <MenuItem value="0">0h (Meta zero)</MenuItem>
+                          <MenuItem value="1">1h</MenuItem>
+                          <MenuItem value="2">2h</MenuItem>
+                          <MenuItem value="3">3h</MenuItem>
+                          <MenuItem value="4">4h (Padrão)</MenuItem>
+                        </TextField>
+                      </Grid>
+                      <Grid item xs={12}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          label="Motivo / Observação (opcional)"
+                          placeholder="Ex.: Semana de provas, Hackathon, Recesso..."
+                          value={motivoSemana}
+                          disabled={salvandoSemana}
+                          onChange={(e) => setMotivoSemana(e.target.value)}
+                        />
+                      </Grid>
+                      <Grid item xs={12}>
+                        <Button
+                          type="submit"
+                          fullWidth
+                          variant="contained"
+                          color="primary"
+                          disabled={salvandoSemana}
+                        >
+                          {salvandoSemana ? "Salvando..." : "Salvar Meta da Semana"}
+                        </Button>
+                      </Grid>
+                    </Grid>
+                  </Box>
+
+                  {semanasConfiguradas.length > 0 && (
+                    <Box sx={{ mt: 2 }}>
+                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                        Semanas Configuradas
+                      </Typography>
+                      <TableContainer>
+                        <Table size="small">
+                          <TableHead>
+                            <TableRow>
+                              <TableCell><strong>Início</strong></TableCell>
+                              <TableCell><strong>Meta</strong></TableCell>
+                              <TableCell><strong>Motivo</strong></TableCell>
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {semanasConfiguradas.map((sem) => (
+                              <TableRow key={String(sem.semana_inicio)}>
+                                <TableCell>{formatarDataISO(sem.semana_inicio)}</TableCell>
+                                <TableCell>
+                                  <Chip label={`${sem.meta_horas}h`} size="small" color="primary" />
+                                </TableCell>
+                                <TableCell>{sem.motivo || "-"}</TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </TableContainer>
+                    </Box>
+                  )}
+                </Paper>
+              </Grid>
+
+              <Grid item xs={12} md={6}>
+                <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
+                  <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
+                    Períodos de Férias (Meta 0h)
+                  </Typography>
+                  <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                    Cadastre férias coletivas (todos os membros) ou individuais (meta 0h durante o período).
+                  </Typography>
+                  <Box component="form" onSubmit={handleCadastrarFerias}>
+                    <Grid container spacing={2}>
+                      <Grid item xs={12}>
+                        <TextField
+                          select
+                          fullWidth
+                          size="small"
+                          label="Abrangência"
+                          value={usuarioFeriasId}
+                          disabled={salvandoFerias}
+                          onChange={(e) => setUsuarioFeriasId(e.target.value)}
+                        >
+                          <MenuItem value="">Férias Coletivas (Todos os membros)</MenuItem>
+                          {membros.map((m) => (
+                            <MenuItem key={m.Id} value={String(m.Id)}>
+                              Individual: {m.Nome} ({m.Cargo})
+                            </MenuItem>
+                          ))}
+                        </TextField>
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          type="date"
+                          label="Data Início"
+                          InputLabelProps={{ shrink: true }}
+                          value={dataInicioFerias}
+                          disabled={salvandoFerias}
+                          onChange={(e) => setDataInicioFerias(e.target.value)}
+                        />
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          type="date"
+                          label="Data Fim"
+                          InputLabelProps={{ shrink: true }}
+                          value={dataFimFerias}
+                          disabled={salvandoFerias}
+                          onChange={(e) => setDataFimFerias(e.target.value)}
+                        />
+                      </Grid>
+                      <Grid item xs={12}>
+                        <TextField
+                          fullWidth
+                          size="small"
+                          label="Descrição"
+                          placeholder="Ex.: Férias acadêmicas, Recesso de fim de ano..."
+                          value={descricaoFerias}
+                          disabled={salvandoFerias}
+                          onChange={(e) => setDescricaoFerias(e.target.value)}
+                        />
+                      </Grid>
+                      <Grid item xs={12}>
+                        <Button
+                          type="submit"
+                          fullWidth
+                          variant="contained"
+                          color="secondary"
+                          disabled={salvandoFerias}
+                        >
+                          {salvandoFerias ? "Cadastrando..." : "Cadastrar Período de Férias"}
+                        </Button>
+                      </Grid>
+                    </Grid>
+                  </Box>
+
+                  {periodosFerias.length > 0 && (
+                    <Box sx={{ mt: 2 }}>
+                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                        Períodos Cadastrados
+                      </Typography>
+                      <TableContainer>
+                        <Table size="small">
+                          <TableHead>
+                            <TableRow>
+                              <TableCell><strong>Membro</strong></TableCell>
+                              <TableCell><strong>Período</strong></TableCell>
+                              <TableCell><strong>Descrição</strong></TableCell>
+                              <TableCell align="right"><strong>Ação</strong></TableCell>
+                            </TableRow>
+                          </TableHead>
+                          <TableBody>
+                            {periodosFerias.map((pf) => (
+                              <TableRow key={pf.Id}>
+                                <TableCell>{pf.NomeUsuario || "Coletivo"}</TableCell>
+                                <TableCell>
+                                  {formatarDataISO(pf.data_inicio)} a {formatarDataISO(pf.data_fim)}
+                                </TableCell>
+                                <TableCell>{pf.descricao || "Férias"}</TableCell>
+                                <TableCell align="right">
+                                  <IconButton
+                                    size="small"
+                                    color="error"
+                                    disabled={removendoFeriasId === pf.Id}
+                                    onClick={() => handleRemoverFerias(pf.Id)}
+                                  >
+                                    <DeleteOutlineIcon fontSize="small" />
+                                  </IconButton>
+                                </TableCell>
+                              </TableRow>
+                            ))}
+                          </TableBody>
+                        </Table>
+                      </TableContainer>
+                    </Box>
+                  )}
                 </Paper>
               </Grid>
             </Grid>
