@@ -14,13 +14,19 @@ const Sidebar = () => {
     <CDBSidebar
       textColor="#fff"
       backgroundColor="#ffa500"
-      style={{ height: '100vh' }}
+      style={{
+        minHeight: '100vh',
+        height: '100%',
+        alignSelf: 'stretch',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
     >
       <CDBSidebarHeader prefix={<i className="fa fa-bars" />}>
         METEORO
       </CDBSidebarHeader>
 
-      <CDBSidebarContent>
+      <CDBSidebarContent style={{ flex: 1 }}>
         <CDBSidebarMenu>
           <Link to="/Presenca">
             <CDBSidebarMenuItem icon="th-large" iconSize="lg">
@@ -30,7 +36,7 @@ const Sidebar = () => {
         </CDBSidebarMenu>
       </CDBSidebarContent>
 
-      <CDBSidebarFooter style={{ textAlign: 'center' }}>
+      <CDBSidebarFooter style={{ textAlign: 'center', marginTop: 'auto' }}>
         <div
           className="sidebar-btn-wrapper"
           style={{ padding: '20px 5px' }}
