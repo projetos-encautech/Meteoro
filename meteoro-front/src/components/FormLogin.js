@@ -75,6 +75,7 @@ function Formlogin() {
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [verificandoLocal, setVerificandoLocal] = useState(false);
+  const [registrandoPresenca, setRegistrandoPresenca] = useState(false);
 
   const [modo, setModo] = useState('login');
   const [emailReset, setEmailReset] = useState('');
@@ -85,6 +86,8 @@ function Formlogin() {
   const [alertOpen, setAlertOpen] = useState(false);
   const [alertSeverity, setAlertSeverity] = useState('success');
   const [alertContent, setAlertContent] = useState('');
+
+  const ocupadoLogin = verificandoLocal || registrandoPresenca;
 
   const mostrarAlerta = (severity, content) => {
     setAlertSeverity(severity);
@@ -98,44 +101,78 @@ function Formlogin() {
 
   function handelEntrar(event) {
     event.preventDefault();
+    if (ocupadoLogin) return;
+
+    if (!email.trim() || !senha) {
+      mostrarAlerta('warning', 'Preencha seu e-mail e sua senha.');
+      return;
+    }
 
     if (!navigator.geolocation) {
-      alert('Geolocalização não é suportada por este navegador.');
+      mostrarAlerta('error', 'Geolocalização não é suportada por este navegador.');
       return;
     }
 
     setVerificandoLocal(true);
+    setAlertOpen(false);
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
         const { latitude, longitude } = position.coords;
         const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
+        setVerificandoLocal(false);
 
         if (distancia <= RAIO_PERMITIDO_METROS) {
+          setRegistrandoPresenca(true);
           axios
-            .post(`${API_URL}/marcar-presenca`, { email, senha })
+            .post(`${API_URL}/marcar-presenca`, { email: email.trim(), senha }, { timeout: 15000 })
             .then((res) => {
               const resposta = res.data;
               if (resposta === "Informações incorretas") {
-                alert("As informações fornecidas estão incorretas ou este usuário já está logado.");
+                mostrarAlerta(
+                  'error',
+                  'As informações fornecidas estão incorretas ou este usuário já está com ponto aberto.'
+                );
               } else {
+                mostrarAlerta('success', 'Presença registrada com sucesso!');
                 alert("Login com sucesso");
                 window.location.reload();
               }
             })
             .catch((err) => {
               console.error(err);
-              alert("Erro ao conectar com o servidor.");
+              if (err?.response?.status === 403) {
+                mostrarAlerta(
+                  'warning',
+                  err.response?.data?.message ||
+                    'Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00.'
+                );
+              } else if (err?.response?.status === 429) {
+                mostrarAlerta(
+                  'warning',
+                  err.response?.data?.message ||
+                    'Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente.'
+                );
+              } else if (err?.code === 'ECONNABORTED') {
+                mostrarAlerta('error', 'O servidor demorou para responder. Tente novamente.');
+              } else {
+                mostrarAlerta('error', 'Erro ao conectar com o servidor.');
+              }
             })
-            .finally(() => setVerificandoLocal(false));
+            .finally(() => setRegistrandoPresenca(false));
         } else {
-          setVerificandoLocal(false);
-          alert(`É necessário estar na sede para abrir o ponto (distância atual: ${Math.round(distancia)}m).`);
+          mostrarAlerta(
+            'warning',
+            `É necessário estar na sede para abrir o ponto (distância atual: ${Math.round(distancia)}m).`
+          );
         }
       },
       (error) => {
         setVerificandoLocal(false);
-        alert(`Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message})`);
+        mostrarAlerta(
+          'error',
+          `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message})`
+        );
       },
       {
         enableHighAccuracy: true,
@@ -147,6 +184,8 @@ function Formlogin() {
 
   async function handleSolicitarCodigo(event) {
     event.preventDefault();
+    if (enviandoReset) return;
+
     if (!emailReset.trim()) {
       mostrarAlerta('warning', 'Digite seu e-mail para receber o código.');
       return;
@@ -154,7 +193,11 @@ function Formlogin() {
 
     setEnviandoReset(true);
     try {
-      const res = await axios.post(`${API_URL}/esqueci-senha`, { email: emailReset.trim() });
+      const res = await axios.post(
+        `${API_URL}/esqueci-senha`,
+        { email: emailReset.trim() },
+        { timeout: 15000 }
+      );
       mostrarAlerta('success', res.data.message || 'Código enviado para o seu e-mail.');
       setModo('confirmar');
     } catch (err) {
@@ -166,6 +209,8 @@ function Formlogin() {
 
   async function handleRedefinirSenha(event) {
     event.preventDefault();
+    if (enviandoReset) return;
+
     if (!emailReset.trim() || !codigoReset.trim() || !novaSenha) {
       mostrarAlerta('warning', 'Preencha o e-mail, o código de 6 dígitos e a nova senha.');
       return;
@@ -173,11 +218,15 @@ function Formlogin() {
 
     setEnviandoReset(true);
     try {
-      const res = await axios.post(`${API_URL}/redefinir-senha`, {
-        email: emailReset.trim(),
-        codigo: codigoReset.trim(),
-        novaSenha,
-      });
+      const res = await axios.post(
+        `${API_URL}/redefinir-senha`,
+        {
+          email: emailReset.trim(),
+          codigo: codigoReset.trim(),
+          novaSenha,
+        },
+        { timeout: 15000 }
+      );
       mostrarAlerta('success', res.data.message || 'Senha alterada com sucesso!');
       setCodigoReset('');
       setNovaSenha('');
@@ -188,6 +237,12 @@ function Formlogin() {
       setEnviandoReset(false);
     }
   }
+
+  const textoBotaoEntrar = verificandoLocal
+    ? "Verificando localização..."
+    : registrandoPresenca
+      ? "Registrando presença..."
+      : "Entrar";
 
   return (
     <>
@@ -220,6 +275,7 @@ function Formlogin() {
                   name="Email"
                   autoComplete="Email"
                   autoFocus
+                  disabled={ocupadoLogin}
                   onChange={(e) => setEmail(e.target.value)}
                 />
                 <TextField
@@ -230,6 +286,7 @@ function Formlogin() {
                   fullWidth
                   id="Senha"
                   label="Senha"
+                  disabled={ocupadoLogin}
                   onChange={(e) => setSenha(e.target.value)}
                 />
 
@@ -238,10 +295,10 @@ function Formlogin() {
                   color="primary"
                   fullWidth
                   variant="contained"
-                  disabled={verificandoLocal}
+                  disabled={ocupadoLogin}
                   sx={{ mt: 3, mb: 1.5, paddingTop: 2, paddingBottom: 2 }}
                 >
-                  {verificandoLocal ? "Verificando localização..." : "Entrar"}
+                  {textoBotaoEntrar}
                 </Button>
 
                 <Box sx={{ textAlign: 'center', mt: 1 }}>
@@ -249,7 +306,9 @@ function Formlogin() {
                     component="button"
                     type="button"
                     variant="body2"
+                    disabled={ocupadoLogin}
                     onClick={() => {
+                      setAlertOpen(false);
                       setEmailReset(email);
                       setModo('solicitar');
                     }}
@@ -272,6 +331,7 @@ function Formlogin() {
                   fullWidth
                   label="Seu e-mail (@encautech.com)"
                   value={emailReset}
+                  disabled={enviandoReset}
                   onChange={(e) => setEmailReset(e.target.value)}
                 />
                 <Button
@@ -289,6 +349,7 @@ function Formlogin() {
                     component="button"
                     type="button"
                     variant="body2"
+                    disabled={enviandoReset}
                     onClick={() => setModo('confirmar')}
                   >
                     Já tenho o código
@@ -297,6 +358,7 @@ function Formlogin() {
                     component="button"
                     type="button"
                     variant="body2"
+                    disabled={enviandoReset}
                     onClick={() => setModo('login')}
                   >
                     Voltar ao login
@@ -317,6 +379,7 @@ function Formlogin() {
                   fullWidth
                   label="Email"
                   value={emailReset}
+                  disabled={enviandoReset}
                   onChange={(e) => setEmailReset(e.target.value)}
                 />
                 <TextField
@@ -326,6 +389,7 @@ function Formlogin() {
                   fullWidth
                   label="Código de 6 dígitos"
                   value={codigoReset}
+                  disabled={enviandoReset}
                   onChange={(e) => setCodigoReset(e.target.value)}
                 />
                 <TextField
@@ -335,6 +399,7 @@ function Formlogin() {
                   fullWidth
                   label="Nova senha"
                   value={novaSenha}
+                  disabled={enviandoReset}
                   onChange={(e) => setNovaSenha(e.target.value)}
                 />
                 <Button
@@ -352,6 +417,7 @@ function Formlogin() {
                     component="button"
                     type="button"
                     variant="body2"
+                    disabled={enviandoReset}
                     onClick={() => setModo('solicitar')}
                   >
                     Reenviar código
@@ -360,6 +426,7 @@ function Formlogin() {
                     component="button"
                     type="button"
                     variant="body2"
+                    disabled={enviandoReset}
                     onClick={() => setModo('login')}
                   >
                     Voltar ao login

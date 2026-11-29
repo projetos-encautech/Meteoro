@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Card from '@mui/material/Card';
 import Button from '@mui/material/Button';
 import Typography from '@mui/material/Typography';
@@ -85,33 +85,34 @@ const tutorInfoStyles = () => ({
   },
 });
 
-function CardPresenca() {
+function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [userData, setUserData] = useState([]);
   const [saindoId, setSaindoId] = useState(null);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
-      const response = await axios.get(`${API_URL}/membros-presentes`);
-      setUserData(response.data);
+      const response = await axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 });
+      setUserData(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
       console.error('Erro ao buscar dados da API:', error);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData, atualizacaoKey]);
 
   function handleSair(event) {
     event.preventDefault();
     const Id = event.currentTarget.dataset.userId;
+    if (!Id || saindoId) return;
 
     if (!navigator.geolocation) {
       alert('Geolocalização não é suportada por este navegador.');
       return;
     }
 
-    setSaindoId(Id);
+    setSaindoId(String(Id));
 
     navigator.geolocation.getCurrentPosition(
       (position) => {
@@ -120,12 +121,24 @@ function CardPresenca() {
 
         if (distancia <= RAIO_PERMITIDO_METROS) {
           axios
-            .post(`${API_URL}/marcar-saida`, { Id })
-            .then(() => {
-              window.location.reload();
+            .post(`${API_URL}/marcar-saida`, { Id }, { timeout: 15000 })
+            .then(async (res) => {
+              if (res.data === 'Informações incorretas') {
+                await fetchData();
+                if (onSaidaRegistrada) onSaidaRegistrada();
+                alert('Este ponto já foi encerrado anteriormente. A lista foi atualizada.');
+                return;
+              }
+              await fetchData();
+              if (onSaidaRegistrada) {
+                onSaidaRegistrada();
+              } else {
+                window.location.reload();
+              }
             })
-            .catch((err) => {
+            .catch(async (err) => {
               console.error(err);
+              await fetchData();
               alert('Erro ao registrar saída.');
             })
             .finally(() => setSaindoId(null));

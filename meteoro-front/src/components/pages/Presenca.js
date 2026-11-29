@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import "bootstrap/dist/css/bootstrap.min.css";
 import Container from "react-bootstrap/Container";
 import Row from "react-bootstrap/Row";
@@ -11,6 +11,12 @@ import HeaderEncautech from "../HeaderEncautech";
 import FooterEncautech from "../FooterEncautech";
 
 function Presenca() {
+  const [atualizacaoKey, setAtualizacaoKey] = useState(0);
+
+  const notificarAtualizacao = () => {
+    setAtualizacaoKey((prev) => prev + 1);
+  };
+
   return (
     <Container fluid className="mx-0 px-0">
       <Row className="mx-0 px-0">
@@ -33,7 +39,7 @@ function Presenca() {
                       <i className="fas fa-suitcase"></i>
                     </div>
                   </div>
-                  <FormLogin />
+                  <FormLogin onPresencaRegistrada={notificarAtualizacao} />
                 </div>
               </div>
             </Col>
@@ -48,11 +54,19 @@ function Presenca() {
                     <h4 className="m-0 h5 font-weight-bold text-dark">
                       Pontos abertos
                     </h4>
-                    <div className="py-1 px-2 bg-grey rounded-circle">
-                      <i className="fas fa-suitcase"></i>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={notificarAtualizacao}
+                      title="Atualizar pontos abertos"
+                      className="btn btn-sm btn-outline-secondary rounded-circle py-1 px-2"
+                    >
+                      <i className="fas fa-sync-alt"></i>
+                    </button>
                   </div>
-                  <CardPresenca />
+                  <CardPresenca
+                    atualizacaoKey={atualizacaoKey}
+                    onSaidaRegistrada={notificarAtualizacao}
+                  />
                 </div>
               </div>
             </Col>
@@ -72,7 +86,7 @@ function Presenca() {
                     </div>
                   </div>
                 </div>
-                <CardHorasFeitas />
+                <CardHorasFeitas atualizacaoKey={atualizacaoKey} />
               </div>
             </Col>
           </Row>

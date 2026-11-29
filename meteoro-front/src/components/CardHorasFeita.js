@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
 import IconButton from "@mui/material/IconButton";
@@ -40,21 +40,21 @@ const StyledIconButton = styled(IconButton)(() => ({
   },
 }));
 
-function CardHorasFeita() {
+function CardHorasFeita({ atualizacaoKey = 0 }) {
   const [userData, setUserData] = useState([]);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
-      const response = await axios.get(`${API_URL}/ranking-membros`);
-      setUserData(response.data);
+      const response = await axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 });
+      setUserData(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
       console.error("Erro ao buscar dados da API:", error);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    fetchData();
+  }, [fetchData, atualizacaoKey]);
 
   return (
     <>
@@ -86,7 +86,9 @@ function CardHorasFeita() {
           <div sx={{ flex: "auto" }} useStyles={tutorInfoStyles}>
             <Typography>{user.Nome}</Typography>
             <Typography>{user.Cargo}</Typography>
-            <h7>Horas Cumpridas: {user.horas}</h7>
+            <Typography variant="caption" component="div" sx={{ fontWeight: 700, mt: 0.5 }}>
+              Horas Cumpridas: {user.horas || "00:00:00"}
+            </Typography>
           </div>
         </Box>
       ))}
