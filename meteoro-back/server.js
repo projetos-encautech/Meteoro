@@ -15,24 +15,41 @@ const BREVO_API_KEY = process.env.BREVO_API_KEY;
 const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
 const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || 'Meteoro - Encautech';
 
-const db = mysql.createConnection({
+const db = mysql.createPool({
     host: process.env.DB_HOST,
     port: Number(process.env.DB_PORT) || 4000,
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME || 'meteoro',
+    waitForConnections: true,
+    connectionLimit: 10,
+    queueLimit: 0,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10000,
     ssl: {
         minVersion: 'TLSv1.2',
         rejectUnauthorized: true
     }
 });
 
-db.connect((err) => {
+db.on('error', (err) => {
+    console.error('Erro no pool do banco de dados:', err);
+});
+
+db.query('SELECT 1', (err) => {
     if (err) {
         console.error('Erro ao conectar ao banco de dados:', err);
         return;
     }
     console.log('Conectado ao banco de dados com sucesso!');
+});
+
+process.on('uncaughtException', (err) => {
+    console.error('Exceção não tratada:', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+    console.error('Promise rejeitada sem tratamento:', reason);
 });
 
 async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
@@ -61,6 +78,7 @@ async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
                 'api-key': BREVO_API_KEY,
                 'Content-Type': 'application/json',
             },
+            timeout: 15000,
         }
     );
 }
@@ -117,6 +135,7 @@ app.post('/esqueci-senha', (req, res) => {
                             `,
                         });
 
+                        console.log(`Código de redefinição enviado via Brevo para ${usuario.Email}`);
                         return res.json({
                             message: 'Código de verificação enviado para o seu e-mail.',
                         });
