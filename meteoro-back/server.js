@@ -8,7 +8,6 @@ const rateLimit = require('express-rate-limit');
 
 const app = express();
 
-// Necessário no Render para que o rate-limit identifique o IP real do cliente atrás do proxy
 app.set('trust proxy', 1);
 app.disable('x-powered-by');
 
@@ -27,7 +26,6 @@ const allowedOrigins = [
 app.use(
     cors({
         origin: (origin, callback) => {
-            // Permite ferramentas/monitores sem origin (ex.: UptimeRobot) e origens autorizadas
             if (!origin || allowedOrigins.includes(origin)) {
                 return callback(null, true);
             }
@@ -101,6 +99,62 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (reason) => {
     console.error('Promise rejeitada sem tratamento:', reason);
 });
+
+// Utilitários de horário comercial: Segunda a Sexta, 07:00 às 19:00 (America/Sao_Paulo)
+function obterAgoraBrasilia() {
+    const agoraUtc = new Date();
+    const partes = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+        weekday: 'short',
+    }).formatToParts(agoraUtc);
+
+    const map = {};
+    partes.forEach((p) => {
+        map[p.type] = p.value;
+    });
+
+    const hora = Number(map.hour === '24' ? 0 : map.hour);
+    const minuto = Number(map.minute);
+    const segundo = Number(map.second);
+    const diaSemana = map.weekday; // Mon, Tue, Wed, Thu, Fri, Sat, Sun
+    const dataStr = `${map.year}-${map.month}-${map.day}`;
+
+    return { hora, minuto, segundo, diaSemana, dataStr };
+}
+
+function dentroDoExpediente() {
+    const { hora, diaSemana } = obterAgoraBrasilia();
+    const diasUteis = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+    if (!diasUteis.includes(diaSemana)) return false;
+    return hora >= 7 && hora < 19;
+}
+
+// Encerra automaticamente pontos esquecidos abertos (de dias anteriores ou após as 19:00 de Brasília) sem somar horas
+function limparPontosExpirados(callback) {
+    const sqlLimpar = `
+        UPDATE Horarios h
+        INNER JOIN Usuario u ON u.Id = h.IdUsuario
+        SET h.Saida = h.Entrada, u.esta_na_sede = 0
+        WHERE h.Saida IS NULL
+          AND (
+              DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) < DATE(CONVERT_TZ(NOW(), '+00:00', '-03:00'))
+              OR HOUR(CONVERT_TZ(NOW(), '+00:00', '-03:00')) >= 19
+          )
+    `;
+    db.query(sqlLimpar, (err) => {
+        if (err) {
+            console.error('Erro ao limpar pontos expirados:', err.code || err.message);
+        }
+        if (callback) callback();
+    });
+}
 
 async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
     if (!BREVO_API_KEY) {
@@ -276,18 +330,20 @@ app.post('/login', authLimiter, (req, res) => {
         return res.json('Informações incorretas');
     }
 
-    const sql = 'SELECT Id, Email, Senha, esta_na_sede FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
+    limparPontosExpirados(() => {
+        const sql = 'SELECT Id, Email, Senha, esta_na_sede FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
 
-    db.query(sql, [emailNormalizado], (err, data) => {
-        if (err) return res.status(500).json({ message: 'Erro no Login', error: err });
+        db.query(sql, [emailNormalizado], (err, data) => {
+            if (err) return res.status(500).json({ message: 'Erro no Login', error: err });
 
-        if (data.length > 0 && data[0].esta_na_sede == 1) {
-            const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
-            if (senhaValida) {
-                return res.json('Login Efetuado');
+            if (data.length > 0 && data[0].esta_na_sede == 1) {
+                const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
+                if (senhaValida) {
+                    return res.json('Login Efetuado');
+                }
             }
-        }
-        return res.json('Informações incorretas');
+            return res.json('Informações incorretas');
+        });
     });
 });
 
@@ -299,106 +355,121 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
         return res.json('Informações incorretas');
     }
 
-    const sqlInsert = 'INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())';
-    const sqlUpdatePresente = 'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ?';
-    const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
+    if (!dentroDoExpediente()) {
+        return res.status(403).json({
+            message: 'Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00.',
+        });
+    }
 
-    db.query(sqlSelectUser, [emailNormalizado], (err, data) => {
-        if (err) {
-            return res.status(500).json({ message: 'Erro no Login', error: err });
-        }
+    limparPontosExpirados(() => {
+        const sqlInsert = 'INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())';
+        const sqlUpdatePresente = 'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ?';
+        const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
 
-        if (data.length > 0) {
-            const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
-
-            if (senhaValida && data[0].esta_na_sede != 1) {
-                const usuarioSeguro = [{
-                    Id: data[0].Id,
-                    esta_na_sede: data[0].esta_na_sede,
-                    horas: data[0].horas
-                }];
-
-                db.query(sqlUpdatePresente, [data[0].Id], (upErr) => {
-                    if (upErr) {
-                        return res.status(500).json({ message: 'Erro ao Atualizar Presenca do Usuario', error: upErr });
-                    }
-                    db.query(sqlInsert, [data[0].Id], (insertErr) => {
-                        if (insertErr) {
-                            return res.status(500).json({ message: 'Erro ao Inserir nova Entrada em Horarios', error: insertErr });
-                        }
-                        return res.json(usuarioSeguro);
-                    });
-                });
-                return;
+        db.query(sqlSelectUser, [emailNormalizado], (err, data) => {
+            if (err) {
+                return res.status(500).json({ message: 'Erro no Login', error: err });
             }
-        }
 
-        return res.json('Informações incorretas');
+            if (data.length > 0) {
+                const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
+
+                if (senhaValida && data[0].esta_na_sede != 1) {
+                    const usuarioSeguro = [{
+                        Id: data[0].Id,
+                        esta_na_sede: data[0].esta_na_sede,
+                        horas: data[0].horas
+                    }];
+
+                    db.query(sqlUpdatePresente, [data[0].Id], (upErr) => {
+                        if (upErr) {
+                            return res.status(500).json({ message: 'Erro ao Atualizar Presenca do Usuario', error: upErr });
+                        }
+                        db.query(sqlInsert, [data[0].Id], (insertErr) => {
+                            if (insertErr) {
+                                return res.status(500).json({ message: 'Erro ao Inserir nova Entrada em Horarios', error: insertErr });
+                            }
+                            return res.json(usuarioSeguro);
+                        });
+                    });
+                    return;
+                }
+            }
+
+            return res.json('Informações incorretas');
+        });
     });
 });
 
 app.post('/marcar-saida', (req, res) => {
     const { Id } = req.body;
 
-    const sqlUpdateSaida = 'UPDATE Horarios SET Saida = NOW() WHERE isnull(Saida) AND IdUsuario = ?';
-    const sqlUpdatePresente = 'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?';
-    const sqlSelectUser = 'SELECT Id, esta_na_sede FROM Usuario WHERE Id = ?';
-    const sqlSelectHora = 'SELECT Id, Entrada FROM Horarios WHERE isnull(Saida) AND IdUsuario = ?';
-    const sqlSelectHoraSaida = 'SELECT Saida FROM Horarios WHERE Id = ?';
+    limparPontosExpirados(() => {
+        const sqlUpdateSaida = 'UPDATE Horarios SET Saida = NOW() WHERE isnull(Saida) AND IdUsuario = ?';
+        const sqlUpdatePresente = 'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?';
+        const sqlSelectUser = 'SELECT Id, esta_na_sede FROM Usuario WHERE Id = ?';
+        const sqlSelectHora = 'SELECT Id, Entrada FROM Horarios WHERE isnull(Saida) AND IdUsuario = ?';
+        const sqlSelectHoraSaida = 'SELECT Saida FROM Horarios WHERE Id = ?';
 
-    db.query(sqlSelectUser, [Id], (err, data) => {
-        if (err) {
-            return res.status(500).json({ message: 'Erro no Login', error: err });
-        }
-        if (data.length > 0 && data[0].esta_na_sede != 0) {
-            db.query(sqlSelectHora, [data[0].Id], (slHErr, slHora) => {
-                if (slHErr) {
-                    return res.status(500).json({ message: 'Erro no Select Horario', error: slHErr });
-                }
-                if (!slHora || slHora.length === 0) {
-                    return res.status(400).json({ message: 'Registro de entrada em aberto não encontrado' });
-                }
-
-                const entrada = new Date(slHora[0].Entrada);
-
-                db.query(sqlUpdateSaida, [data[0].Id], (upSErr) => {
-                    if (upSErr) {
-                        return res.status(500).json({ message: 'Erro no Update Saida', error: upSErr });
+        db.query(sqlSelectUser, [Id], (err, data) => {
+            if (err) {
+                return res.status(500).json({ message: 'Erro no Login', error: err });
+            }
+            if (data.length > 0 && data[0].esta_na_sede != 0) {
+                db.query(sqlSelectHora, [data[0].Id], (slHErr, slHora) => {
+                    if (slHErr) {
+                        return res.status(500).json({ message: 'Erro no Select Horario', error: slHErr });
                     }
-                    db.query(sqlSelectHoraSaida, [slHora[0].Id], (slHSErr, slHSaida) => {
-                        if (slHSErr) {
-                            return res.status(500).json({ message: 'Erro na consulta do Select Saida Horarios', error: slHSErr });
+                    if (!slHora || slHora.length === 0) {
+                        return res.status(400).json({ message: 'Registro de entrada em aberto não encontrado' });
+                    }
+
+                    const entrada = new Date(slHora[0].Entrada);
+
+                    db.query(sqlUpdateSaida, [data[0].Id], (upSErr) => {
+                        if (upSErr) {
+                            return res.status(500).json({ message: 'Erro no Update Saida', error: upSErr });
                         }
-
-                        const saida = new Date(slHSaida[0].Saida);
-                        const diffMillis = saida - entrada;
-                        const diffHoras = diffMillis / (1000 * 60 * 60);
-                        const horas = Math.floor(diffHoras);
-                        const minutos = Math.floor((diffHoras - horas) * 60);
-                        const segundos = Math.floor(((diffHoras - horas) * 60 - minutos) * 60);
-
-                        const horaFormatada = `${String(horas).padStart(2, '0')}:${String(minutos).padStart(2, '0')}:${String(segundos).padStart(2, '0')}`;
-
-                        db.query(sqlUpdatePresente, [horaFormatada, data[0].Id], (upErr) => {
-                            if (upErr) {
-                                return res.status(500).json({ message: 'Erro no Update Presenca no Usuario', error: upErr });
+                        db.query(sqlSelectHoraSaida, [slHora[0].Id], (slHSErr, slHSaida) => {
+                            if (slHSErr) {
+                                return res.status(500).json({ message: 'Erro na consulta do Select Saida Horarios', error: slHSErr });
                             }
-                            return res.json('Saida marcada com sucesso');
+
+                            const saida = new Date(slHSaida[0].Saida);
+                            // Teto máximo de 12h por jornada (07:00 às 19:00)
+                            const maxMillis = 12 * 60 * 60 * 1000;
+                            const diffMillis = Math.min(Math.max(saida - entrada, 0), maxMillis);
+
+                            const diffHoras = diffMillis / (1000 * 60 * 60);
+                            const horas = Math.floor(diffHoras);
+                            const minutos = Math.floor((diffHoras - horas) * 60);
+                            const segundos = Math.floor(((diffHoras - horas) * 60 - minutos) * 60);
+
+                            const horaFormatada = `${String(horas).padStart(2, '0')}:${String(minutos).padStart(2, '0')}:${String(segundos).padStart(2, '0')}`;
+
+                            db.query(sqlUpdatePresente, [horaFormatada, data[0].Id], (upErr) => {
+                                if (upErr) {
+                                    return res.status(500).json({ message: 'Erro no Update Presenca no Usuario', error: upErr });
+                                }
+                                return res.json('Saida marcada com sucesso');
+                            });
                         });
                     });
                 });
-            });
-        } else {
-            return res.json('Informações incorretas');
-        }
+            } else {
+                return res.json('Informações incorretas');
+            }
+        });
     });
 });
 
 app.get('/membros-presentes', (req, res) => {
-    const sql = 'SELECT Usuario.Id as Id, Nome, Email, Cargo, horas, Entrada FROM Usuario INNER JOIN Horarios on Usuario.Id = Horarios.IdUsuario WHERE esta_na_sede = 1 AND isnull(Horarios.Saida)';
-    db.query(sql, (err, data) => {
-        if (err) return res.status(500).json({ message: 'Erro na Consulta Membros Presentes', error: err });
-        return res.json(data);
+    limparPontosExpirados(() => {
+        const sql = 'SELECT Usuario.Id as Id, Nome, Email, Cargo, horas, Entrada FROM Usuario INNER JOIN Horarios on Usuario.Id = Horarios.IdUsuario WHERE esta_na_sede = 1 AND isnull(Horarios.Saida)';
+        db.query(sql, (err, data) => {
+            if (err) return res.status(500).json({ message: 'Erro na Consulta Membros Presentes', error: err });
+            return res.json(data);
+        });
     });
 });
 
