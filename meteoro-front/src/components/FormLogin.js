@@ -71,7 +71,7 @@ const AlertMessage = ({ open, severity, content, handleClose }) => (
   </Collapse>
 );
 
-function Formlogin() {
+function Formlogin({ onPresencaRegistrada }) {
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [verificandoLocal, setVerificandoLocal] = useState(false);
@@ -97,6 +97,16 @@ function Formlogin() {
 
   const handleCloseAlert = () => {
     setAlertOpen(false);
+  };
+
+  const trocarModo = (novoModo) => {
+    setAlertOpen(false);
+    if (novoModo === 'solicitar') {
+      setEmailReset((prev) => prev || email);
+    } else if (novoModo === 'login' && emailReset) {
+      setEmail((prev) => prev || emailReset);
+    }
+    setModo(novoModo);
   };
 
   function handelEntrar(event) {
@@ -135,8 +145,12 @@ function Formlogin() {
                 );
               } else {
                 mostrarAlerta('success', 'Presença registrada com sucesso!');
-                alert("Login com sucesso");
-                window.location.reload();
+                setSenha('');
+                if (onPresencaRegistrada) {
+                  onPresencaRegistrada();
+                } else {
+                  window.location.reload();
+                }
               }
             })
             .catch((err) => {
@@ -191,6 +205,7 @@ function Formlogin() {
       return;
     }
 
+    setAlertOpen(false);
     setEnviandoReset(true);
     try {
       const res = await axios.post(
@@ -216,6 +231,7 @@ function Formlogin() {
       return;
     }
 
+    setAlertOpen(false);
     setEnviandoReset(true);
     try {
       const res = await axios.post(
@@ -228,6 +244,7 @@ function Formlogin() {
         { timeout: 15000 }
       );
       mostrarAlerta('success', res.data.message || 'Senha alterada com sucesso!');
+      setEmail(emailReset.trim());
       setCodigoReset('');
       setNovaSenha('');
       setModo('login');
@@ -275,6 +292,7 @@ function Formlogin() {
                   name="Email"
                   autoComplete="Email"
                   autoFocus
+                  value={email}
                   disabled={ocupadoLogin}
                   onChange={(e) => setEmail(e.target.value)}
                 />
@@ -286,6 +304,7 @@ function Formlogin() {
                   fullWidth
                   id="Senha"
                   label="Senha"
+                  value={senha}
                   disabled={ocupadoLogin}
                   onChange={(e) => setSenha(e.target.value)}
                 />
@@ -307,11 +326,7 @@ function Formlogin() {
                     type="button"
                     variant="body2"
                     disabled={ocupadoLogin}
-                    onClick={() => {
-                      setAlertOpen(false);
-                      setEmailReset(email);
-                      setModo('solicitar');
-                    }}
+                    onClick={() => trocarModo('solicitar')}
                   >
                     Trocar / esqueci minha senha
                   </Link>
@@ -350,7 +365,7 @@ function Formlogin() {
                     type="button"
                     variant="body2"
                     disabled={enviandoReset}
-                    onClick={() => setModo('confirmar')}
+                    onClick={() => trocarModo('confirmar')}
                   >
                     Já tenho o código
                   </Link>
@@ -359,7 +374,7 @@ function Formlogin() {
                     type="button"
                     variant="body2"
                     disabled={enviandoReset}
-                    onClick={() => setModo('login')}
+                    onClick={() => trocarModo('login')}
                   >
                     Voltar ao login
                   </Link>
@@ -418,7 +433,7 @@ function Formlogin() {
                     type="button"
                     variant="body2"
                     disabled={enviandoReset}
-                    onClick={() => setModo('solicitar')}
+                    onClick={() => trocarModo('solicitar')}
                   >
                     Reenviar código
                   </Link>
@@ -427,7 +442,7 @@ function Formlogin() {
                     type="button"
                     variant="body2"
                     disabled={enviandoReset}
-                    onClick={() => setModo('login')}
+                    onClick={() => trocarModo('login')}
                   >
                     Voltar ao login
                   </Link>

@@ -5,6 +5,8 @@ import Typography from '@mui/material/Typography';
 import Avatar from '@mui/material/Avatar';
 import Box from "@mui/material/Box";
 import Divider from "@mui/material/Divider";
+import Alert from "@mui/material/Alert";
+import Collapse from "@mui/material/Collapse";
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 
 import axios from "axios";
@@ -88,6 +90,15 @@ const tutorInfoStyles = () => ({
 function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [userData, setUserData] = useState([]);
   const [saindoId, setSaindoId] = useState(null);
+  const [alerta, setAlerta] = useState({ open: false, severity: 'info', message: '' });
+
+  const mostrarAlerta = useCallback((severity, message) => {
+    setAlerta({ open: true, severity, message });
+  }, []);
+
+  const fecharAlerta = () => {
+    setAlerta((prev) => ({ ...prev, open: false }));
+  };
 
   const fetchData = useCallback(async () => {
     try {
@@ -95,8 +106,9 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       setUserData(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
       console.error('Erro ao buscar dados da API:', error);
+      mostrarAlerta('error', 'Não foi possível atualizar a lista de pontos abertos.');
     }
-  }, []);
+  }, [mostrarAlerta]);
 
   useEffect(() => {
     fetchData();
@@ -107,8 +119,10 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     const Id = event.currentTarget.dataset.userId;
     if (!Id || saindoId) return;
 
+    fecharAlerta();
+
     if (!navigator.geolocation) {
-      alert('Geolocalização não é suportada por este navegador.');
+      mostrarAlerta('error', 'Geolocalização não é suportada por este navegador.');
       return;
     }
 
@@ -126,7 +140,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
               if (res.data === 'Informações incorretas') {
                 await fetchData();
                 if (onSaidaRegistrada) onSaidaRegistrada();
-                alert('Este ponto já foi encerrado anteriormente. A lista foi atualizada.');
+                mostrarAlerta('info', 'Este ponto já havia sido encerrado. A lista foi sincronizada.');
                 return;
               }
               await fetchData();
@@ -135,21 +149,28 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
               } else {
                 window.location.reload();
               }
+              mostrarAlerta('success', 'Saída registrada e horas atualizadas com sucesso!');
             })
             .catch(async (err) => {
               console.error(err);
               await fetchData();
-              alert('Erro ao registrar saída.');
+              mostrarAlerta('error', err?.response?.data?.message || 'Erro ao registrar saída.');
             })
             .finally(() => setSaindoId(null));
         } else {
           setSaindoId(null);
-          alert(`É necessário estar na sede para fechar o ponto (distância atual: ${Math.round(distancia)}m).`);
+          mostrarAlerta(
+            'warning',
+            `É necessário estar na sede para fechar o ponto (distância atual: ${Math.round(distancia)}m).`
+          );
         }
       },
       (error) => {
         setSaindoId(null);
-        alert(`Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message})`);
+        mostrarAlerta(
+          'error',
+          `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message})`
+        );
       },
       {
         enableHighAccuracy: true,
@@ -161,6 +182,14 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
 
   return (
     <>
+      <Box sx={{ mt: 1.5 }}>
+        <Collapse in={alerta.open}>
+          <Alert severity={alerta.severity} onClose={fecharAlerta}>
+            {alerta.message}
+          </Alert>
+        </Collapse>
+      </Box>
+
       {userData.map((user) => (
         <ThemeProvider theme={theme} key={user.Id}>
           <Card
