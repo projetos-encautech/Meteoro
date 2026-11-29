@@ -894,7 +894,7 @@ app.post('/redefinir-senha', authLimiter, (req, res) => {
             const novoHash = bcrypt.hashSync(senhaTexto, 10);
 
             db.query(
-                'UPDATE Usuario SET Senha = ?, reset_token = NULL, reset_expires = NULL WHERE Id = ?',
+                'UPDATE Usuario SET Senha = ?, reset_token = NULL, reset_expires = NULL, primeiro_login = 0 WHERE Id = ?',
                 [novoHash, usuario.Id],
                 (saveErr) => {
                     if (saveErr) {
@@ -951,7 +951,7 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
     limparPontosExpirados(() => {
         const sqlInsert = 'INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())';
         const sqlUpdatePresente = 'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ?';
-        const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
+        const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas, primeiro_login FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
 
         db.query(sqlSelectUser, [emailNormalizado], (err, data) => {
             if (err) {
@@ -961,25 +961,35 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
             if (data.length > 0) {
                 const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
 
-                if (senhaValida && data[0].esta_na_sede != 1) {
-                    const usuarioSeguro = [{
-                        Id: data[0].Id,
-                        esta_na_sede: data[0].esta_na_sede,
-                        horas: data[0].horas
-                    }];
-
-                    db.query(sqlUpdatePresente, [data[0].Id], (upErr) => {
-                        if (upErr) {
-                            return res.status(500).json({ message: 'Erro ao Atualizar Presenca do Usuario', error: upErr });
-                        }
-                        db.query(sqlInsert, [data[0].Id], (insertErr) => {
-                            if (insertErr) {
-                                return res.status(500).json({ message: 'Erro ao Inserir nova Entrada em Horarios', error: insertErr });
-                            }
-                            return res.json(usuarioSeguro);
+                if (senhaValida) {
+                    if (Number(data[0].primeiro_login) === 1) {
+                        return res.status(428).json({
+                            primeiroLogin: true,
+                            requiresPasswordChange: true,
+                            message: 'Primeiro acesso detectado: troque sua senha antes de registrar presença.',
                         });
-                    });
-                    return;
+                    }
+
+                    if (data[0].esta_na_sede != 1) {
+                        const usuarioSeguro = [{
+                            Id: data[0].Id,
+                            esta_na_sede: data[0].esta_na_sede,
+                            horas: data[0].horas
+                        }];
+
+                        db.query(sqlUpdatePresente, [data[0].Id], (upErr) => {
+                            if (upErr) {
+                                return res.status(500).json({ message: 'Erro ao Atualizar Presenca do Usuario', error: upErr });
+                            }
+                            db.query(sqlInsert, [data[0].Id], (insertErr) => {
+                                if (insertErr) {
+                                    return res.status(500).json({ message: 'Erro ao Inserir nova Entrada em Horarios', error: insertErr });
+                                }
+                                return res.json(usuarioSeguro);
+                            });
+                        });
+                        return;
+                    }
                 }
             }
 
