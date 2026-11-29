@@ -261,6 +261,7 @@ function buscarDadosSemanaisMembros(callback) {
             u.Cargo,
             u.horas,
             u.ultima_meta_notificada_semana,
+            u.ultima_pendencia_notificada_semana,
             COALESCE((
                 SELECT SUM(
                     LEAST(
@@ -334,6 +335,9 @@ function buscarDadosSemanaisMembros(callback) {
                 const jaNotificadoSemana =
                     row.ultima_meta_notificada_semana &&
                     String(row.ultima_meta_notificada_semana).slice(0, 10) === semanaInicio;
+                const jaNotificadoPendenciaSemana =
+                    row.ultima_pendencia_notificada_semana &&
+                    String(row.ultima_pendencia_notificada_semana).slice(0, 10) === semanaInicio;
 
                 return {
                     Id: row.Id,
@@ -354,6 +358,7 @@ function buscarDadosSemanaisMembros(callback) {
                     em_ferias: emFerias,
                     cumprida_semana: cumpridaSemana,
                     ja_notificado_semana: jaNotificadoSemana,
+                    ja_notificado_pendencia_semana: jaNotificadoPendenciaSemana,
                 };
             });
 
@@ -440,6 +445,90 @@ async function verificarENotificarMetasSemanais(callback) {
         }
 
         verificacaoMetasEmAndamento = false;
+        if (callback) callback();
+    });
+}
+
+let avisosPendenciaSextaEmAndamento = false;
+
+function verificarEEnviarAvisosPendenciaSexta(callback) {
+    if (!ehHorarioRelatorioSextaGP()) {
+        if (callback) callback();
+        return;
+    }
+
+    if (avisosPendenciaSextaEmAndamento) {
+        if (callback) callback();
+        return;
+    }
+
+    avisosPendenciaSextaEmAndamento = true;
+
+    buscarDadosSemanaisMembros(async (err, membros) => {
+        if (err) {
+            console.error('Erro ao buscar membros para aviso individual de meta não cumprida:', err.code || err.message);
+            avisosPendenciaSextaEmAndamento = false;
+            if (callback) callback();
+            return;
+        }
+
+        const pendentes = (membros || []).filter(
+            (m) =>
+                !m.em_ferias &&
+                Number(m.meta_semanal_horas) > 0 &&
+                Number(m.segundos_semana) < Number(m.meta_semanal_horas) * 3600 &&
+                !m.ja_notificado_pendencia_semana &&
+                m.Email
+        );
+
+        for (const membro of pendentes) {
+            try {
+                const lockResult = await new Promise((resolve, reject) => {
+                    const sqlLock = `
+                        UPDATE Usuario
+                        SET ultima_pendencia_notificada_semana = ?
+                        WHERE Id = ?
+                          AND (ultima_pendencia_notificada_semana IS NULL OR ultima_pendencia_notificada_semana <> ?)
+                    `;
+                    db.query(sqlLock, [membro.semana_inicio, membro.Id, membro.semana_inicio], (upErr, resUp) => {
+                        if (upErr) return reject(upErr);
+                        resolve(resUp);
+                    });
+                });
+
+                if (lockResult && lockResult.affectedRows > 0) {
+                    const periodoBR = `${formatarDataBR(membro.semana_inicio)} a ${formatarDataBR(membro.semana_fim)}`;
+                    const metaSegundos = Number(membro.meta_semanal_horas) * 3600;
+                    const restanteSegundos = Math.max(0, metaSegundos - Number(membro.segundos_semana || 0));
+
+                    await enviarEmailBrevo({
+                        toEmail: membro.Email,
+                        toName: membro.Nome,
+                        subject: `Aviso: Meta semanal (${membro.meta_semanal_horas}h) não atingida - Meteoro (Encautech)`,
+                        htmlContent: `
+                            <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                                <h2>Aviso de Meta Semanal - Meteoro</h2>
+                                <p>Olá, <strong>${membro.Nome}</strong>.</p>
+                                <p>No fechamento desta sexta-feira (19:05), referente à semana de <strong>${periodoBR}</strong>, registramos que a meta semanal de <strong>${membro.meta_semanal_horas}h</strong> não foi atingida.</p>
+                                <ul>
+                                    <li><strong>Horas contabilizadas na semana:</strong> ${membro.horas_semana}</li>
+                                    <li><strong>Meta da semana:</strong> ${membro.meta_semanal_horas}:00:00</li>
+                                    <li><strong>Diferença para a meta:</strong> ${formatarSegundosParaHHMMSS(restanteSegundos)}</li>
+                                </ul>
+                                ${membro.motivo_semana ? `<p><strong>Observação da semana:</strong> ${membro.motivo_semana}</p>` : ''}
+                                <p>Em caso de dúvida ou ajuste de registro, procure a diretoria / Gestão de Pessoas da Encautech.</p>
+                            </div>
+                        `,
+                    });
+
+                    console.log(`Aviso pessoal de meta não cumprida enviado para ${membro.Email} (${membro.semana_inicio})`);
+                }
+            } catch (mailErr) {
+                console.error(`Erro ao enviar aviso de pendência para ${membro.Email}:`, mailErr.response?.data || mailErr.message);
+            }
+        }
+
+        avisosPendenciaSextaEmAndamento = false;
         if (callback) callback();
     });
 }
@@ -683,10 +772,12 @@ app.get('/health', (req, res) => {
         // Aproveita o pulso do UptimeRobot (a cada 5 min) para:
         // 1) encerrar pontos esquecidos após 19h
         // 2) notificar membros que atingiram a meta semanal
-        // 3) enviar relatório semanal para gp@encautech.com toda sexta a partir das 19:05
+        // 3) na sexta a partir das 19:05, enviar aviso individual aos pendentes e relatório consolidado para gp@encautech.com
         limparPontosExpirados(() => {
             verificarENotificarMetasSemanais(() => {
-                verificarEEnviarRelatorioSextaGP();
+                verificarEEnviarAvisosPendenciaSexta(() => {
+                    verificarEEnviarRelatorioSextaGP();
+                });
             });
         });
         return res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
