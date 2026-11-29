@@ -57,6 +57,7 @@ const PORT = process.env.PORT || 8081;
 const BREVO_API_KEY = process.env.BREVO_API_KEY;
 const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
 const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || 'Meteoro - Encautech';
+const GP_REPORT_EMAIL = process.env.GP_REPORT_EMAIL || 'gp@encautech.com';
 
 const db = mysql.createPool({
     host: process.env.DB_HOST,
@@ -121,8 +122,9 @@ function obterAgoraBrasilia() {
     });
 
     const hora = Number(map.hour === '24' ? 0 : map.hour);
+    const minuto = Number(map.minute || 0);
     const diaSemana = map.weekday;
-    return { hora, diaSemana };
+    return { hora, minuto, diaSemana };
 }
 
 function dentroDoExpediente() {
@@ -130,6 +132,12 @@ function dentroDoExpediente() {
     const diasUteis = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
     if (!diasUteis.includes(diaSemana)) return false;
     return hora >= 7 && hora < 19;
+}
+
+function ehHorarioRelatorioSextaGP() {
+    const { hora, minuto, diaSemana } = obterAgoraBrasilia();
+    if (diaSemana !== 'Fri') return false;
+    return hora > 19 || (hora === 19 && minuto >= 5);
 }
 
 function formatarEntradaBrasilia(dataEntrada) {
@@ -436,6 +444,152 @@ async function verificarENotificarMetasSemanais(callback) {
     });
 }
 
+let relatorioSextaEmAndamento = false;
+
+function verificarEEnviarRelatorioSextaGP(callback) {
+    if (!ehHorarioRelatorioSextaGP()) {
+        if (callback) callback();
+        return;
+    }
+
+    if (relatorioSextaEmAndamento) {
+        if (callback) callback();
+        return;
+    }
+
+    relatorioSextaEmAndamento = true;
+    const { semanaInicio, semanaFim } = obterIntervaloSemanaBrasilia();
+
+    db.query(
+        'SELECT semana_inicio FROM RelatoriosSemanaisGP WHERE semana_inicio = ? LIMIT 1',
+        [semanaInicio],
+        (checkErr, existing) => {
+            if (checkErr) {
+                console.error('Erro ao checar envio do relatório semanal GP:', checkErr.code || checkErr.message);
+                relatorioSextaEmAndamento = false;
+                if (callback) callback();
+                return;
+            }
+
+            if (existing && existing.length > 0) {
+                relatorioSextaEmAndamento = false;
+                if (callback) callback();
+                return;
+            }
+
+            buscarDadosSemanaisMembros(async (err, membros) => {
+                if (err) {
+                    console.error('Erro ao buscar dados semanais para relatório GP:', err.code || err.message);
+                    relatorioSextaEmAndamento = false;
+                    if (callback) callback();
+                    return;
+                }
+
+                const ativosForaFerias = (membros || []).filter((m) => !m.em_ferias);
+
+                if (ativosForaFerias.length === 0) {
+                    relatorioSextaEmAndamento = false;
+                    if (callback) callback();
+                    return;
+                }
+
+                const metaGeralSemana = ativosForaFerias[0]?.meta_semanal_horas ?? 4;
+                const motivoSemana = ativosForaFerias[0]?.motivo_semana || null;
+
+                if (Number(metaGeralSemana) === 0) {
+                    relatorioSextaEmAndamento = false;
+                    if (callback) callback();
+                    return;
+                }
+
+                const semHoras = ativosForaFerias
+                    .filter((m) => Number(m.segundos_semana) === 0)
+                    .sort((a, b) => a.Nome.localeCompare(b.Nome, 'pt-BR'));
+
+                const abaixoDaMeta = ativosForaFerias
+                    .filter((m) => Number(m.segundos_semana) > 0 && Number(m.segundos_semana) < Number(m.meta_semanal_horas) * 3600)
+                    .sort((a, b) => b.segundos_semana - a.segundos_semana);
+
+                const naMetaOuAcima = ativosForaFerias
+                    .filter((m) => Number(m.segundos_semana) >= Number(m.meta_semanal_horas) * 3600)
+                    .sort((a, b) => b.segundos_semana - a.segundos_semana);
+
+                const emFeriasIndividuais = (membros || []).filter((m) => m.em_ferias);
+
+                try {
+                    const insertLock = await new Promise((resolve, reject) => {
+                        db.query(
+                            'INSERT IGNORE INTO RelatoriosSemanaisGP (semana_inicio, enviado_em) VALUES (?, NOW())',
+                            [semanaInicio],
+                            (insErr, resIns) => {
+                                if (insErr) return reject(insErr);
+                                resolve(resIns);
+                            }
+                        );
+                    });
+
+                    if (insertLock && insertLock.affectedRows > 0) {
+                        const periodoBR = `${formatarDataBR(semanaInicio)} a ${formatarDataBR(semanaFim)}`;
+
+                        const renderLista = (lista, vazioTexto, mostrarHoras = true) => {
+                            if (!lista || lista.length === 0) {
+                                return `<p style="color: #666; font-style: italic;">${vazioTexto}</p>`;
+                            }
+                            const itens = lista
+                                .map((m) => {
+                                    const detalheHoras = mostrarHoras
+                                        ? ` — <strong>${m.horas_semana}</strong> (meta: ${m.meta_semanal_horas}h)`
+                                        : '';
+                                    return `<li><strong>${m.Nome}</strong> (${m.Cargo})${detalheHoras}</li>`;
+                                })
+                                .join('');
+                            return `<ul>${itens}</ul>`;
+                        };
+
+                        await enviarEmailBrevo({
+                            toEmail: GP_REPORT_EMAIL,
+                            toName: 'Gestão de Pessoas - Encautech',
+                            subject: `Relatório Semanal de Horas (${periodoBR}) - Meteoro`,
+                            htmlContent: `
+                                <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                                    <h2>Relatório Semanal de Horas - Meteoro (Encautech)</h2>
+                                    <p>Resumo semanal referente ao período de <strong>${periodoBR}</strong> (fechamento sexta-feira às 19:05).</p>
+                                    <p><strong>Meta vigente da semana:</strong> ${metaGeralSemana}h${motivoSemana ? ` (${motivoSemana})` : ''}</p>
+                                    <hr />
+
+                                    <h3 style="color: #c62828;">1. Não cumpriram nenhuma hora na semana (${semHoras.length})</h3>
+                                    ${renderLista(semHoras, 'Nenhum membro ficou com 0h nesta semana.', false)}
+
+                                    <h3 style="color: #ef6c00;">2. Cumpriram horas, mas ficaram abaixo da meta (${abaixoDaMeta.length})</h3>
+                                    ${renderLista(abaixoDaMeta, 'Nenhum membro ficou parcialmente abaixo da meta.', true)}
+
+                                    <h3 style="color: #2e7d32;">3. Cumpriram ou ficaram acima da meta (${naMetaOuAcima.length})</h3>
+                                    ${renderLista(naMetaOuAcima, 'Nenhum membro atingiu a meta nesta semana.', true)}
+
+                                    ${
+                                        emFeriasIndividuais.length > 0
+                                            ? `<hr /><p style="font-size: 13px; color: #555;"><strong>Membros em período de férias (isentos nesta semana):</strong> ${emFeriasIndividuais
+                                                  .map((m) => m.Nome)
+                                                  .join(', ')}</p>`
+                                            : ''
+                                    }
+                                </div>
+                            `,
+                        });
+
+                        console.log(`Relatório semanal GP enviado para ${GP_REPORT_EMAIL} (${semanaInicio})`);
+                    }
+                } catch (errEnvio) {
+                    console.error('Erro ao enviar relatório semanal para GP:', errEnvio.response?.data || errEnvio.message);
+                } finally {
+                    relatorioSextaEmAndamento = false;
+                    if (callback) callback();
+                }
+            });
+        }
+    );
+}
+
 let limpezaEmAndamento = false;
 
 // Encerra pontos esquecidos abertos (dias anteriores ou após as 19h de Brasília) e envia 1 e-mail por registro
@@ -526,9 +680,14 @@ app.get('/health', (req, res) => {
             console.error('Healthcheck falhou no banco:', err.code || err.message);
             return res.status(500).json({ status: 'error', db: 'disconnected' });
         }
-        // Aproveita o pulso do UptimeRobot (a cada 5 min) para encerrar pontos esquecidos e checar metas semanais
+        // Aproveita o pulso do UptimeRobot (a cada 5 min) para:
+        // 1) encerrar pontos esquecidos após 19h
+        // 2) notificar membros que atingiram a meta semanal
+        // 3) enviar relatório semanal para gp@encautech.com toda sexta a partir das 19:05
         limparPontosExpirados(() => {
-            verificarENotificarMetasSemanais();
+            verificarENotificarMetasSemanais(() => {
+                verificarEEnviarRelatorioSextaGP();
+            });
         });
         return res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
     });
