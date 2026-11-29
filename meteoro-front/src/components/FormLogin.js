@@ -4,6 +4,8 @@ import CssBaseline from '@mui/material/CssBaseline';
 import TextField from '@mui/material/TextField';
 import Box from '@mui/material/Box';
 import Container from '@mui/material/Container';
+import Link from '@mui/material/Link';
+import Typography from '@mui/material/Typography';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import Alert from '@mui/material/Alert';
 import Collapse from '@mui/material/Collapse';
@@ -12,13 +14,12 @@ import axios from "axios";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 
-// Coordenadas da sede (CEFET-MG Leopoldina) e raio permitido em metros
 const SEDE_LAT = -21.533;
 const SEDE_LNG = -42.635;
 const RAIO_PERMITIDO_METROS = 150;
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
-  const R = 6371e3; // Raio da Terra em metros
+  const R = 6371e3;
   const phi1 = (lat1 * Math.PI) / 180;
   const phi2 = (lat2 * Math.PI) / 180;
   const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
@@ -74,9 +75,22 @@ function Formlogin() {
   const [email, setEmail] = useState('');
   const [senha, setSenha] = useState('');
   const [verificandoLocal, setVerificandoLocal] = useState(false);
+
+  const [modo, setModo] = useState('login');
+  const [emailReset, setEmailReset] = useState('');
+  const [codigoReset, setCodigoReset] = useState('');
+  const [novaSenha, setNovaSenha] = useState('');
+  const [enviandoReset, setEnviandoReset] = useState(false);
+
   const [alertOpen, setAlertOpen] = useState(false);
   const [alertSeverity, setAlertSeverity] = useState('success');
   const [alertContent, setAlertContent] = useState('');
+
+  const mostrarAlerta = (severity, content) => {
+    setAlertSeverity(severity);
+    setAlertContent(content);
+    setAlertOpen(true);
+  };
 
   const handleCloseAlert = () => {
     setAlertOpen(false);
@@ -131,6 +145,50 @@ function Formlogin() {
     );
   }
 
+  async function handleSolicitarCodigo(event) {
+    event.preventDefault();
+    if (!emailReset.trim()) {
+      mostrarAlerta('warning', 'Digite seu e-mail para receber o código.');
+      return;
+    }
+
+    setEnviandoReset(true);
+    try {
+      const res = await axios.post(`${API_URL}/esqueci-senha`, { email: emailReset.trim() });
+      mostrarAlerta('success', res.data.message || 'Código enviado para o seu e-mail.');
+      setModo('confirmar');
+    } catch (err) {
+      mostrarAlerta('error', err.response?.data?.message || 'Erro ao solicitar código.');
+    } finally {
+      setEnviandoReset(false);
+    }
+  }
+
+  async function handleRedefinirSenha(event) {
+    event.preventDefault();
+    if (!emailReset.trim() || !codigoReset.trim() || !novaSenha) {
+      mostrarAlerta('warning', 'Preencha o e-mail, o código de 6 dígitos e a nova senha.');
+      return;
+    }
+
+    setEnviandoReset(true);
+    try {
+      const res = await axios.post(`${API_URL}/redefinir-senha`, {
+        email: emailReset.trim(),
+        codigo: codigoReset.trim(),
+        novaSenha,
+      });
+      mostrarAlerta('success', res.data.message || 'Senha alterada com sucesso!');
+      setCodigoReset('');
+      setNovaSenha('');
+      setModo('login');
+    } catch (err) {
+      mostrarAlerta('error', err.response?.data?.message || 'Erro ao redefinir senha.');
+    } finally {
+      setEnviandoReset(false);
+    }
+  }
+
   return (
     <>
       <AlertMessage
@@ -144,48 +202,171 @@ function Formlogin() {
           <CssBaseline />
           <Box
             sx={{
-              marginTop: 8,
+              marginTop: 6,
               display: 'flex',
               flexDirection: 'column',
               alignItems: 'center',
             }}
           >
-            <Box component="form" noValidate sx={{ mt: 1 }}>
-              <TextField
-                margin="normal"
-                type='email'
-                required
-                fullWidth
-                id="Email"
-                label="Email"
-                name="Email"
-                autoComplete="Email"
-                autoFocus
-                onChange={e => setEmail(e.target.value)}
-              />
-              <TextField
-                margin="normal"
-                name="Senha"
-                type='password'
-                required
-                fullWidth
-                id="Senha"
-                label="Senha"
-                onChange={e => setSenha(e.target.value)}
-              />
+            {modo === 'login' && (
+              <Box component="form" onSubmit={handelEntrar} noValidate sx={{ mt: 1, width: '100%' }}>
+                <TextField
+                  margin="normal"
+                  type="email"
+                  required
+                  fullWidth
+                  id="Email"
+                  label="Email"
+                  name="Email"
+                  autoComplete="Email"
+                  autoFocus
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                <TextField
+                  margin="normal"
+                  name="Senha"
+                  type="password"
+                  required
+                  fullWidth
+                  id="Senha"
+                  label="Senha"
+                  onChange={(e) => setSenha(e.target.value)}
+                />
 
-              <Button
-                type="submit"
-                color="primary"
-                fullWidth
-                variant="contained"
-                disabled={verificandoLocal}
-                sx={{ mt: 3, mb: 2, paddingTop: 2, paddingBottom: 2 }}
-                onClick={handelEntrar}
-              >
-                {verificandoLocal ? "Verificando localização..." : "Entrar"}
-              </Button>
-            </Box>
+                <Button
+                  type="submit"
+                  color="primary"
+                  fullWidth
+                  variant="contained"
+                  disabled={verificandoLocal}
+                  sx={{ mt: 3, mb: 1.5, paddingTop: 2, paddingBottom: 2 }}
+                >
+                  {verificandoLocal ? "Verificando localização..." : "Entrar"}
+                </Button>
+
+                <Box sx={{ textAlign: 'center', mt: 1 }}>
+                  <Link
+                    component="button"
+                    type="button"
+                    variant="body2"
+                    onClick={() => {
+                      setEmailReset(email);
+                      setModo('solicitar');
+                    }}
+                  >
+                    Trocar / esqueci minha senha
+                  </Link>
+                </Box>
+              </Box>
+            )}
+
+            {modo === 'solicitar' && (
+              <Box component="form" onSubmit={handleSolicitarCodigo} noValidate sx={{ mt: 1, width: '100%' }}>
+                <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
+                  Enviar código por e-mail
+                </Typography>
+                <TextField
+                  margin="normal"
+                  type="email"
+                  required
+                  fullWidth
+                  label="Seu e-mail (@encautech.com)"
+                  value={emailReset}
+                  onChange={(e) => setEmailReset(e.target.value)}
+                />
+                <Button
+                  type="submit"
+                  color="primary"
+                  fullWidth
+                  variant="contained"
+                  disabled={enviandoReset}
+                  sx={{ mt: 2, mb: 1.5, paddingTop: 1.5, paddingBottom: 1.5 }}
+                >
+                  {enviandoReset ? "Enviando..." : "Enviar código"}
+                </Button>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 1 }}>
+                  <Link
+                    component="button"
+                    type="button"
+                    variant="body2"
+                    onClick={() => setModo('confirmar')}
+                  >
+                    Já tenho o código
+                  </Link>
+                  <Link
+                    component="button"
+                    type="button"
+                    variant="body2"
+                    onClick={() => setModo('login')}
+                  >
+                    Voltar ao login
+                  </Link>
+                </Box>
+              </Box>
+            )}
+
+            {modo === 'confirmar' && (
+              <Box component="form" onSubmit={handleRedefinirSenha} noValidate sx={{ mt: 1, width: '100%' }}>
+                <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
+                  Confirmar código e nova senha
+                </Typography>
+                <TextField
+                  margin="normal"
+                  type="email"
+                  required
+                  fullWidth
+                  label="Email"
+                  value={emailReset}
+                  onChange={(e) => setEmailReset(e.target.value)}
+                />
+                <TextField
+                  margin="normal"
+                  type="text"
+                  required
+                  fullWidth
+                  label="Código de 6 dígitos"
+                  value={codigoReset}
+                  onChange={(e) => setCodigoReset(e.target.value)}
+                />
+                <TextField
+                  margin="normal"
+                  type="password"
+                  required
+                  fullWidth
+                  label="Nova senha"
+                  value={novaSenha}
+                  onChange={(e) => setNovaSenha(e.target.value)}
+                />
+                <Button
+                  type="submit"
+                  color="primary"
+                  fullWidth
+                  variant="contained"
+                  disabled={enviandoReset}
+                  sx={{ mt: 2, mb: 1.5, paddingTop: 1.5, paddingBottom: 1.5 }}
+                >
+                  {enviandoReset ? "Salvando..." : "Salvar nova senha"}
+                </Button>
+                <Box sx={{ display: 'flex', justifyContent: 'space-between', mt: 1 }}>
+                  <Link
+                    component="button"
+                    type="button"
+                    variant="body2"
+                    onClick={() => setModo('solicitar')}
+                  >
+                    Reenviar código
+                  </Link>
+                  <Link
+                    component="button"
+                    type="button"
+                    variant="body2"
+                    onClick={() => setModo('login')}
+                  >
+                    Voltar ao login
+                  </Link>
+                </Box>
+              </Box>
+            )}
           </Box>
         </ThemeProvider>
       </Container>
