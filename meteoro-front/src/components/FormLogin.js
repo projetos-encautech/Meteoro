@@ -155,7 +155,31 @@ function Formlogin({ onPresencaRegistrada }) {
             })
             .catch((err) => {
               console.error(err);
-              if (err?.response?.status === 403) {
+              const dataErr = err?.response?.data;
+              if (dataErr?.primeiroLogin || dataErr?.requiresPasswordChange) {
+                const emailDestino = email.trim();
+                setEmailReset(emailDestino);
+                setCodigoReset('');
+                setNovaSenha('');
+                setModo('confirmar');
+                axios
+                  .post(`${API_URL}/esqueci-senha`, { email: emailDestino }, { timeout: 15000 })
+                  .then((codRes) => {
+                    mostrarAlerta(
+                      'info',
+                      dataErr.message ||
+                        codRes.data?.message ||
+                        'Primeiro acesso detectado: enviamos um código de 6 dígitos para o seu e-mail para cadastrar sua nova senha.'
+                    );
+                  })
+                  .catch(() => {
+                    mostrarAlerta(
+                      'warning',
+                      dataErr.message ||
+                        'Primeiro acesso detectado: solicite ou informe o código enviado ao seu e-mail para trocar a senha.'
+                    );
+                  });
+              } else if (err?.response?.status === 403) {
                 mostrarAlerta(
                   'warning',
                   err.response?.data?.message ||
