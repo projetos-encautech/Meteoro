@@ -12,6 +12,28 @@ import axios from "axios";
 import Relogio from "./Relogio";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
+
+// Coordenadas da sede (CEFET-MG Leopoldina) e raio permitido em metros
+const SEDE_LAT = -21.533;
+const SEDE_LNG = -42.635;
+const RAIO_PERMITIDO_METROS = 150;
+
+function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
+  const R = 6371e3;
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+    Math.cos(phi1) * Math.cos(phi2) *
+    Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+  return R * c;
+}
+
 const titleFontSize = "1rem";
 const subtitleFontSize = "0.75rem";
 const family = "'Open Sans', sans-serif";
@@ -27,44 +49,18 @@ const theme = createTheme({
     },
   },
   props: {
-    MuiButton: {
-      size: 'large',
-    },
-    MuiButtonGroup: {
-      size: 'large',
-    },
-    MuiCheckbox: {
-      size: 'large',
-    },
-    MuiFab: {
-      size: 'large',
-    },
-    MuiFormControl: {
-      margin: 'dense',
-      size: 'large',
-    },
-    MuiFormHelperText: {
-      margin: 'dense',
-    },
-    MuiIconButton: {
-      size: 'large',
-    },
-    MuiInputBase: {
-      margin: 'dense',
-    },
-    MuiInputLabel: {
-      margin: 'dense',
-    },
-    MuiRadio: {
-      size: 'large',
-    },
-    MuiSwitch: {
-      size: 'large',
-    },
-    MuiTextField: {
-      margin: 'dense',
-      size: 'large',
-    },
+    MuiButton: { size: 'large' },
+    MuiButtonGroup: { size: 'large' },
+    MuiCheckbox: { size: 'large' },
+    MuiFab: { size: 'large' },
+    MuiFormControl: { margin: 'dense', size: 'large' },
+    MuiFormHelperText: { margin: 'dense' },
+    MuiIconButton: { size: 'large' },
+    MuiInputBase: { margin: 'dense' },
+    MuiInputLabel: { margin: 'dense' },
+    MuiRadio: { size: 'large' },
+    MuiSwitch: { size: 'large' },
+    MuiTextField: { margin: 'dense', size: 'large' },
   },
   shape: {
     borderRadius: 16,
@@ -90,15 +86,8 @@ const tutorInfoStyles = () => ({
 });
 
 function CardPresenca() {
-  /* PARA QUANDO TIVERMOS FOTOS DOS MEMBROS
-    <CardMedia
-      component="img"
-      alt="green iguana"
-      height="140"
-      image="/"
-    />
-  */
   const [userData, setUserData] = useState([]);
+  const [saindoId, setSaindoId] = useState(null);
 
   useEffect(() => {
     fetchData();
@@ -116,16 +105,51 @@ function CardPresenca() {
   function handleSair(event) {
     event.preventDefault();
     const Id = event.currentTarget.dataset.userId;
-    axios.post(`${API_URL}/marcar-saida`, { Id }).then(() => {
-      window.location.reload();
-    })
-      .catch(err => console.log(err));
+
+    if (!navigator.geolocation) {
+      alert('Geolocalização não é suportada por este navegador.');
+      return;
+    }
+
+    setSaindoId(Id);
+
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const { latitude, longitude } = position.coords;
+        const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
+
+        if (distancia <= RAIO_PERMITIDO_METROS) {
+          axios
+            .post(`${API_URL}/marcar-saida`, { Id })
+            .then(() => {
+              window.location.reload();
+            })
+            .catch((err) => {
+              console.error(err);
+              alert('Erro ao registrar saída.');
+            })
+            .finally(() => setSaindoId(null));
+        } else {
+          setSaindoId(null);
+          alert(`É necessário estar na sede para fechar o ponto (distância atual: ${Math.round(distancia)}m).`);
+        }
+      },
+      (error) => {
+        setSaindoId(null);
+        alert(`Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message})`);
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      }
+    );
   }
 
   return (
     <>
       {userData.map((user) => (
-        <ThemeProvider theme={theme}>
+        <ThemeProvider theme={theme} key={user.Id}>
           <Card
             sx={{
               maxWidth: 300,
@@ -138,7 +162,6 @@ function CardPresenca() {
               boxShadow:
                 "0 2px 4px -2px rgba(0,0,0,0.24), 0 4px 24px -2px rgba(0, 0, 0, 0.2)",
             }}
-            key={user.Id}
           >
             <Box
               display="flex"
@@ -236,7 +259,16 @@ function CardPresenca() {
                     letterSpacing: "1px",
                   }}
                 >
-                  <Button color="primary" variant="contained" size="medium" onClick={handleSair} data-user-id={user.Id}>Sair</Button>
+                  <Button
+                    color="primary"
+                    variant="contained"
+                    size="medium"
+                    disabled={saindoId === String(user.Id)}
+                    onClick={handleSair}
+                    data-user-id={user.Id}
+                  >
+                    {saindoId === String(user.Id) ? "..." : "Sair"}
+                  </Button>
                 </Box>
               </Box>
             </Box>
