@@ -2,15 +2,15 @@ import React from 'react';
 
 const footerStyle = {
   backgroundColor: 'transparent',
-  position: 'fixed',
-  bottom: 0,
   width: '100%',
   textAlign: 'center',
-  padding: '10px 0',
+  padding: '12px 0',
+  marginTop: 'auto',
 };
 
 const textStyle = {
   color: 'gray',
+  margin: 0,
 };
 
 const FooterEncautech = () => {
