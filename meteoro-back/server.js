@@ -2,12 +2,18 @@ const express = require('express');
 const mysql = require('mysql2');
 const cors = require('cors');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
+const axios = require('axios');
 
 const app = express();
 app.use(express.json());
 app.use(cors());
 
 const PORT = process.env.PORT || 8081;
+
+const BREVO_API_KEY = process.env.BREVO_API_KEY;
+const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'noreply@encautech.com';
+const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || 'Meteoro - Encautech';
 
 const db = mysql.createConnection({
     host: process.env.DB_HOST,
@@ -27,6 +33,154 @@ db.connect((err) => {
         return;
     }
     console.log('Conectado ao banco de dados com sucesso!');
+});
+
+async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
+    if (!BREVO_API_KEY) {
+        throw new Error('BREVO_API_KEY não configurada no ambiente.');
+    }
+
+    await axios.post(
+        'https://api.brevo.com/v3/smtp/email',
+        {
+            sender: {
+                name: BREVO_SENDER_NAME,
+                email: BREVO_SENDER_EMAIL,
+            },
+            to: [
+                {
+                    email: toEmail,
+                    name: toName || toEmail,
+                },
+            ],
+            subject,
+            htmlContent,
+        },
+        {
+            headers: {
+                'api-key': BREVO_API_KEY,
+                'Content-Type': 'application/json',
+            },
+        }
+    );
+}
+
+app.post('/esqueci-senha', (req, res) => {
+    const { email } = req.body;
+    if (!email) {
+        return res.status(400).json({ message: 'Informe o e-mail.' });
+    }
+
+    const emailLimpo = email.trim().toLowerCase();
+
+    db.query(
+        'SELECT Id, Nome, Email FROM Usuario WHERE LOWER(Email) = ? LIMIT 1',
+        [emailLimpo],
+        async (err, results) => {
+            if (err) {
+                console.error('Erro ao buscar usuário:', err);
+                return res.status(500).json({ message: 'Erro interno no servidor.' });
+            }
+
+            if (!results || results.length === 0) {
+                return res.json({
+                    message: 'Se o e-mail estiver cadastrado, enviaremos o código de redefinição.',
+                });
+            }
+
+            const usuario = results[0];
+            const codigo = String(crypto.randomInt(100000, 999999));
+            const expiracao = new Date(Date.now() + 15 * 60 * 1000);
+
+            db.query(
+                'UPDATE Usuario SET reset_token = ?, reset_expires = ? WHERE Id = ?',
+                [codigo, expiracao, usuario.Id],
+                async (updateErr) => {
+                    if (updateErr) {
+                        console.error('Erro ao salvar token:', updateErr);
+                        return res.status(500).json({ message: 'Erro ao gerar código.' });
+                    }
+
+                    try {
+                        await enviarEmailBrevo({
+                            toEmail: usuario.Email,
+                            toName: usuario.Nome,
+                            subject: 'Código para trocar sua senha - Meteoro (Encautech)',
+                            htmlContent: `
+                                <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                                    <h2>Troca de Senha - Meteoro</h2>
+                                    <p>Olá, <strong>${usuario.Nome}</strong>.</p>
+                                    <p>Use o código abaixo na tela de redefinição de senha do Meteoro (válido por <strong>15 minutos</strong>):</p>
+                                    <p style="font-size: 24px; font-weight: bold; letter-spacing: 4px; color: #db562b;">${codigo}</p>
+                                    <p>Se você não solicitou essa troca, ignore este e-mail.</p>
+                                </div>
+                            `,
+                        });
+
+                        return res.json({
+                            message: 'Código de verificação enviado para o seu e-mail.',
+                        });
+                    } catch (mailErr) {
+                        console.error('Erro ao enviar e-mail via Brevo:', mailErr.response?.data || mailErr.message);
+                        return res.status(500).json({ message: 'Falha ao enviar o e-mail de redefinição.' });
+                    }
+                }
+            );
+        }
+    );
+});
+
+app.post('/redefinir-senha', (req, res) => {
+    const { email, codigo, novaSenha } = req.body;
+
+    if (!email || !codigo || !novaSenha) {
+        return res.status(400).json({ message: 'Preencha e-mail, código e nova senha.' });
+    }
+
+    if (novaSenha.length < 4) {
+        return res.status(400).json({ message: 'A nova senha deve ter pelo menos 4 caracteres.' });
+    }
+
+    const emailLimpo = email.trim().toLowerCase();
+    const codigoLimpo = String(codigo).trim();
+
+    db.query(
+        'SELECT Id, reset_token, reset_expires FROM Usuario WHERE LOWER(Email) = ? LIMIT 1',
+        [emailLimpo],
+        (err, results) => {
+            if (err) {
+                console.error('Erro ao validar código:', err);
+                return res.status(500).json({ message: 'Erro interno no servidor.' });
+            }
+
+            if (!results || results.length === 0) {
+                return res.status(400).json({ message: 'Dados inválidos ou código expirado.' });
+            }
+
+            const usuario = results[0];
+            const agora = new Date();
+            const expirou = !usuario.reset_expires || new Date(usuario.reset_expires) < agora;
+
+            if (!usuario.reset_token || usuario.reset_token !== codigoLimpo || expirou) {
+                return res.status(400).json({ message: 'Código inválido ou expirado.' });
+            }
+
+            const novoHash = bcrypt.hashSync(novaSenha, 10);
+
+            db.query(
+                'UPDATE Usuario SET Senha = ?, reset_token = NULL, reset_expires = NULL WHERE Id = ?',
+                [novoHash, usuario.Id],
+                (saveErr) => {
+                    if (saveErr) {
+                        console.error('Erro ao atualizar senha:', saveErr);
+                        return res.status(500).json({ message: 'Erro ao salvar a nova senha.' });
+                    }
+
+                    return res.json({ message: 'Senha alterada com sucesso! Você já pode entrar.' });
+                }
+            );
+        }
+    );
 });
 
 app.post('/login', (req, res) => {
