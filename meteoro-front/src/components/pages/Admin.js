@@ -103,7 +103,7 @@ function obterSegundaFeiraAtualBrasilia() {
 }
 
 function Admin() {
-  const [adminEmail, setAdminEmail] = useState("diogo.carvalho@encautech.com");
+  const [adminEmail, setAdminEmail] = useState("");
   const [adminSenha, setAdminSenha] = useState("");
   const [autenticado, setAutenticado] = useState(false);
 
@@ -409,6 +409,7 @@ function Admin() {
                   size="small"
                   type="email"
                   label="E-mail do Administrador"
+                  placeholder="seu.email@encautech.com"
                   value={adminEmail}
                   disabled={carregandoResumo}
                   onChange={(e) => setAdminEmail(e.target.value)}
