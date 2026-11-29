@@ -100,7 +100,7 @@ process.on('unhandledRejection', (reason) => {
     console.error('Promise rejeitada sem tratamento:', reason);
 });
 
-// Utilitários de horário comercial: Segunda a Sexta, 07:00 às 19:00 (America/Sao_Paulo)
+// Horário comercial: Segunda a Sexta, 07:00 às 19:00 (America/Sao_Paulo)
 function obterAgoraBrasilia() {
     const agoraUtc = new Date();
     const partes = new Intl.DateTimeFormat('en-US', {
@@ -121,12 +121,8 @@ function obterAgoraBrasilia() {
     });
 
     const hora = Number(map.hour === '24' ? 0 : map.hour);
-    const minuto = Number(map.minute);
-    const segundo = Number(map.second);
-    const diaSemana = map.weekday; // Mon, Tue, Wed, Thu, Fri, Sat, Sun
-    const dataStr = `${map.year}-${map.month}-${map.day}`;
-
-    return { hora, minuto, segundo, diaSemana, dataStr };
+    const diaSemana = map.weekday;
+    return { hora, diaSemana };
 }
 
 function dentroDoExpediente() {
@@ -136,24 +132,16 @@ function dentroDoExpediente() {
     return hora >= 7 && hora < 19;
 }
 
-// Encerra automaticamente pontos esquecidos abertos (de dias anteriores ou após as 19:00 de Brasília) sem somar horas
-function limparPontosExpirados(callback) {
-    const sqlLimpar = `
-        UPDATE Horarios h
-        INNER JOIN Usuario u ON u.Id = h.IdUsuario
-        SET h.Saida = h.Entrada, u.esta_na_sede = 0
-        WHERE h.Saida IS NULL
-          AND (
-              DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) < DATE(CONVERT_TZ(NOW(), '+00:00', '-03:00'))
-              OR HOUR(CONVERT_TZ(NOW(), '+00:00', '-03:00')) >= 19
-          )
-    `;
-    db.query(sqlLimpar, (err) => {
-        if (err) {
-            console.error('Erro ao limpar pontos expirados:', err.code || err.message);
-        }
-        if (callback) callback();
-    });
+function formatarEntradaBrasilia(dataEntrada) {
+    try {
+        return new Intl.DateTimeFormat('pt-BR', {
+            timeZone: 'America/Sao_Paulo',
+            dateStyle: 'short',
+            timeStyle: 'short',
+        }).format(new Date(dataEntrada));
+    } catch {
+        return String(dataEntrada);
+    }
 }
 
 async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
@@ -187,12 +175,98 @@ async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
     );
 }
 
+let limpezaEmAndamento = false;
+
+// Encerra pontos esquecidos abertos (dias anteriores ou após as 19h de Brasília) e envia 1 e-mail por registro
+function limparPontosExpirados(callback) {
+    if (limpezaEmAndamento) {
+        if (callback) callback();
+        return;
+    }
+
+    limpezaEmAndamento = true;
+
+    const sqlBuscarExpirados = `
+        SELECT h.Id AS HorarioId, h.Entrada, u.Id AS UsuarioId, u.Nome, u.Email
+        FROM Horarios h
+        INNER JOIN Usuario u ON u.Id = h.IdUsuario
+        WHERE h.Saida IS NULL
+          AND (
+              DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) < DATE(CONVERT_TZ(NOW(), '+00:00', '-03:00'))
+              OR HOUR(CONVERT_TZ(NOW(), '+00:00', '-03:00')) >= 19
+          )
+    `;
+
+    db.query(sqlBuscarExpirados, async (err, registros) => {
+        if (err) {
+            console.error('Erro ao buscar pontos expirados:', err.code || err.message);
+            limpezaEmAndamento = false;
+            if (callback) callback();
+            return;
+        }
+
+        if (!registros || registros.length === 0) {
+            limpezaEmAndamento = false;
+            if (callback) callback();
+            return;
+        }
+
+        for (const item of registros) {
+            try {
+                // Trava atômica: só prossegue se este registro ainda não foi encerrado/notificado
+                const updateResult = await new Promise((resolve, reject) => {
+                    const sqlFechar = `
+                        UPDATE Horarios h
+                        INNER JOIN Usuario u ON u.Id = h.IdUsuario
+                        SET h.Saida = h.Entrada,
+                            h.aviso_ponto_aberto_enviado = 1,
+                            u.esta_na_sede = 0
+                        WHERE h.Id = ?
+                          AND h.Saida IS NULL
+                          AND h.aviso_ponto_aberto_enviado = 0
+                    `;
+                    db.query(sqlFechar, [item.HorarioId], (upErr, resUp) => {
+                        if (upErr) return reject(upErr);
+                        resolve(resUp);
+                    });
+                });
+
+                if (updateResult && updateResult.affectedRows > 0 && item.Email) {
+                    const entradaFormatada = formatarEntradaBrasilia(item.Entrada);
+                    await enviarEmailBrevo({
+                        toEmail: item.Email,
+                        toName: item.Nome,
+                        subject: 'Aviso: Ponto eletrônico deixado em aberto - Meteoro (Encautech)',
+                        htmlContent: `
+                            <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                                <h2>Ponto Eletrônico em Aberto - Meteoro</h2>
+                                <p>Olá, <strong>${item.Nome}</strong>.</p>
+                                <p>Identificamos que o seu ponto aberto em <strong>${entradaFormatada}</strong> não foi encerrado até o fim do expediente (segunda a sexta, das <strong>07:00 às 19:00</strong>).</p>
+                                <p>Para evitar contagem indevida no ranking de horas e liberar o seu próximo acesso, o sistema encerrou esse registro automaticamente sem contabilizar horas.</p>
+                                <p>Caso precise ajustar algum horário válido desse dia, entre em contato com a diretoria.</p>
+                            </div>
+                        `,
+                    });
+                    console.log(`Aviso de ponto aberto enviado via Brevo para ${item.Email}`);
+                }
+            } catch (procErr) {
+                console.error(`Erro ao processar ponto expirado (${item.Email}):`, procErr.response?.data || procErr.message);
+            }
+        }
+
+        limpezaEmAndamento = false;
+        if (callback) callback();
+    });
+}
+
 app.get('/health', (req, res) => {
     db.query('SELECT 1', (err) => {
         if (err) {
             console.error('Healthcheck falhou no banco:', err.code || err.message);
             return res.status(500).json({ status: 'error', db: 'disconnected' });
         }
+        // Aproveita o pulso do UptimeRobot (a cada 5 min) para encerrar e notificar pontos esquecidos após 19h
+        limparPontosExpirados();
         return res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
     });
 });
@@ -436,7 +510,6 @@ app.post('/marcar-saida', (req, res) => {
                             }
 
                             const saida = new Date(slHSaida[0].Saida);
-                            // Teto máximo de 12h por jornada (07:00 às 19:00)
                             const maxMillis = 12 * 60 * 60 * 1000;
                             const diffMillis = Math.min(Math.max(saida - entrada, 0), maxMillis);
 
