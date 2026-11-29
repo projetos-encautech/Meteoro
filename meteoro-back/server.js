@@ -33,7 +33,7 @@ const db = mysql.createPool({
 });
 
 db.on('error', (err) => {
-    console.error('Erro no pool do banco de dados:', err);
+    console.error('Erro no pool do banco de dados:', err.code || err.message, err);
 });
 
 db.query('SELECT 1', (err) => {
@@ -45,6 +45,11 @@ db.query('SELECT 1', (err) => {
 });
 
 process.on('uncaughtException', (err) => {
+    const transientCodes = ['PROTOCOL_CONNECTION_LOST', 'ECONNRESET', 'ETIMEDOUT'];
+    if (err && transientCodes.includes(err.code)) {
+        console.warn('Queda transitória de conexão capturada e tratada:', err.code);
+        return;
+    }
     console.error('Exceção não tratada:', err);
 });
 
@@ -83,16 +88,26 @@ async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
     );
 }
 
+app.get('/health', (req, res) => {
+    db.query('SELECT 1', (err) => {
+        if (err) {
+            console.error('Healthcheck falhou no banco:', err.code || err.message);
+            return res.status(500).json({ status: 'error', db: 'disconnected' });
+        }
+        return res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+    });
+});
+
 app.post('/esqueci-senha', (req, res) => {
     const { email } = req.body;
     if (!email) {
         return res.status(400).json({ message: 'Informe o e-mail.' });
     }
 
-    const emailLimpo = email.trim().toLowerCase();
+    const emailLimpo = String(email).trim().toLowerCase();
 
     db.query(
-        'SELECT Id, Nome, Email FROM Usuario WHERE LOWER(Email) = ? LIMIT 1',
+        'SELECT Id, Nome, Email FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1',
         [emailLimpo],
         async (err, results) => {
             if (err) {
@@ -160,11 +175,11 @@ app.post('/redefinir-senha', (req, res) => {
         return res.status(400).json({ message: 'A nova senha deve ter pelo menos 4 caracteres.' });
     }
 
-    const emailLimpo = email.trim().toLowerCase();
+    const emailLimpo = String(email).trim().toLowerCase();
     const codigoLimpo = String(codigo).trim();
 
     db.query(
-        'SELECT Id, reset_token, reset_expires FROM Usuario WHERE LOWER(Email) = ? LIMIT 1',
+        'SELECT Id, reset_token, reset_expires FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1',
         [emailLimpo],
         (err, results) => {
             if (err) {
@@ -204,13 +219,13 @@ app.post('/redefinir-senha', (req, res) => {
 
 app.post('/login', (req, res) => {
     const { email, senha } = req.body;
-    const emailNormalizado = (email || '').trim().toLowerCase();
+    const emailNormalizado = String(email || '').trim().toLowerCase();
 
     if (!emailNormalizado || !senha) {
         return res.json('Informações incorretas');
     }
 
-    const sql = 'SELECT Id, Email, Senha, esta_na_sede FROM Usuario WHERE Email = ?';
+    const sql = 'SELECT Id, Email, Senha, esta_na_sede FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
 
     db.query(sql, [emailNormalizado], (err, data) => {
         if (err) return res.status(500).json({ message: 'Erro no Login', error: err });
@@ -227,7 +242,7 @@ app.post('/login', (req, res) => {
 
 app.post('/marcar-presenca', (req, res) => {
     const { email, senha } = req.body;
-    const emailNormalizado = (email || '').trim().toLowerCase();
+    const emailNormalizado = String(email || '').trim().toLowerCase();
 
     if (!emailNormalizado || !senha) {
         return res.json('Informações incorretas');
@@ -235,7 +250,7 @@ app.post('/marcar-presenca', (req, res) => {
 
     const sqlInsert = 'INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())';
     const sqlUpdatePresente = 'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ?';
-    const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas FROM Usuario WHERE Email = ?';
+    const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
 
     db.query(sqlSelectUser, [emailNormalizado], (err, data) => {
         if (err) {
