@@ -28,9 +28,14 @@ const Sidebar = () => {
 
       <CDBSidebarContent style={{ flex: 1 }}>
         <CDBSidebarMenu>
-          <Link to="/Presenca">
+          <Link to="/">
             <CDBSidebarMenuItem icon="th-large" iconSize="lg">
               Ponto Eletronico
+            </CDBSidebarMenuItem>
+          </Link>
+          <Link to="/admin">
+            <CDBSidebarMenuItem icon="user-shield" iconSize="lg">
+              Administração
             </CDBSidebarMenuItem>
           </Link>
         </CDBSidebarMenu>
