@@ -144,6 +144,29 @@ function formatarEntradaBrasilia(dataEntrada) {
     }
 }
 
+function autenticarAdmin(adminEmail, adminSenha, callback) {
+    const emailLimpo = String(adminEmail || '').trim().toLowerCase();
+    const senhaTexto = String(adminSenha || '');
+
+    if (!emailLimpo || !senhaTexto) {
+        return callback(null, null);
+    }
+
+    const sql = 'SELECT Id, Nome, Email, Senha, isAdmin FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
+    db.query(sql, [emailLimpo], (err, rows) => {
+        if (err) return callback(err, null);
+        if (!rows || rows.length === 0) return callback(null, null);
+
+        const admin = rows[0];
+        if (Number(admin.isAdmin) !== 1) return callback(null, null);
+
+        const senhaValida = bcrypt.compareSync(senhaTexto, String(admin.Senha || ''));
+        if (!senhaValida) return callback(null, null);
+
+        return callback(null, admin);
+    });
+}
+
 async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
     if (!BREVO_API_KEY) {
         throw new Error('BREVO_API_KEY não configurada no ambiente.');
@@ -551,6 +574,163 @@ app.get('/ranking-membros', (req, res) => {
     db.query(sql, (err, data) => {
         if (err) return res.status(500).json({ message: 'Erro na Consulta Ranking dos Membros', error: err });
         return res.json(data);
+    });
+});
+
+app.post('/admin/resumo-dia', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha } = req.body;
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const sql = `
+            SELECT
+                h.Id AS HorarioId,
+                h.IdUsuario,
+                u.Nome,
+                u.Email,
+                u.Cargo,
+                u.esta_na_sede,
+                u.horas AS horas_totais,
+                h.Entrada,
+                h.Saida,
+                h.aviso_ponto_aberto_enviado
+            FROM Horarios h
+            INNER JOIN Usuario u ON u.Id = h.IdUsuario
+            WHERE DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) = DATE(CONVERT_TZ(NOW(), '+00:00', '-03:00'))
+            ORDER BY h.Entrada DESC
+        `;
+
+        db.query(sql, (err, rows) => {
+            if (err) {
+                console.error('Erro ao consultar resumo do dia:', err);
+                return res.status(500).json({ message: 'Erro ao buscar registros do dia.' });
+            }
+            return res.json({ registros: rows || [] });
+        });
+    });
+});
+
+app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, usuarioId, contabilizarHoras = false } = req.body;
+
+    if (!usuarioId) {
+        return res.status(400).json({ message: 'Informe o ID do membro (usuarioId).' });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const sqlAberto = 'SELECT Id, Entrada FROM Horarios WHERE IdUsuario = ? AND Saida IS NULL ORDER BY Id DESC LIMIT 1';
+        db.query(sqlAberto, [usuarioId], (slErr, horarios) => {
+            if (slErr) {
+                return res.status(500).json({ message: 'Erro ao consultar ponto aberto.' });
+            }
+
+            if (!horarios || horarios.length === 0) {
+                db.query('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [usuarioId], (upUserErr) => {
+                    if (upUserErr) {
+                        return res.status(500).json({ message: 'Erro ao liberar status do membro.' });
+                    }
+                    return res.json({ message: 'Nenhum horário aberto encontrado; status esta_na_sede ajustado para 0.' });
+                });
+                return;
+            }
+
+            const horario = horarios[0];
+            const entrada = new Date(horario.Entrada);
+            const agora = new Date();
+
+            let acrescimoFormatado = '00:00:00';
+            if (contabilizarHoras) {
+                const maxMillis = 12 * 60 * 60 * 1000;
+                const diffMillis = Math.min(Math.max(agora - entrada, 0), maxMillis);
+                const diffHoras = diffMillis / (1000 * 60 * 60);
+                const h = Math.floor(diffHoras);
+                const m = Math.floor((diffHoras - h) * 60);
+                const s = Math.floor(((diffHoras - h) * 60 - m) * 60);
+                acrescimoFormatado = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+            }
+
+            const saidaDestino = contabilizarHoras ? agora : entrada;
+
+            db.query(
+                'UPDATE Horarios SET Saida = ? WHERE Id = ? AND Saida IS NULL',
+                [saidaDestino, horario.Id],
+                (upHErr) => {
+                    if (upHErr) {
+                        return res.status(500).json({ message: 'Erro ao encerrar registro em Horarios.' });
+                    }
+
+                    const sqlAtualizaUsuario = contabilizarHoras
+                        ? 'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?'
+                        : 'UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?';
+                    const paramsUsuario = contabilizarHoras ? [acrescimoFormatado, usuarioId] : [usuarioId];
+
+                    db.query(sqlAtualizaUsuario, paramsUsuario, (upUErr) => {
+                        if (upUErr) {
+                            return res.status(500).json({ message: 'Erro ao atualizar usuário.' });
+                        }
+                        return res.json({
+                            message: contabilizarHoras
+                                ? `Ponto encerrado e +${acrescimoFormatado} contabilizados.`
+                                : 'Ponto encerrado sem adicionar horas ao ranking.',
+                        });
+                    });
+                }
+            );
+        });
+    });
+});
+
+app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, usuarioId, horas, modo = 'definir' } = req.body;
+    const regexHora = /^\d{2,4}:\d{2}:\d{2}$/;
+
+    if (!usuarioId || !regexHora.test(String(horas || '').trim())) {
+        return res.status(400).json({
+            message: 'Informe usuarioId e horas válidas no formato HH:MM:SS (ex.: 04:30:00).',
+        });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const valorLimpo = String(horas).trim();
+        const sql =
+            modo === 'somar'
+                ? 'UPDATE Usuario SET horas = ADDTIME(horas, ?) WHERE Id = ?'
+                : 'UPDATE Usuario SET horas = ? WHERE Id = ?';
+
+        db.query(sql, [valorLimpo, usuarioId], (err, result) => {
+            if (err) {
+                return res.status(500).json({ message: 'Erro ao ajustar horas do membro.' });
+            }
+            if (!result || result.affectedRows === 0) {
+                return res.status(404).json({ message: 'Membro não encontrado.' });
+            }
+            return res.json({
+                message:
+                    modo === 'somar'
+                        ? `Adicionado +${valorLimpo} ao total de horas do membro.`
+                        : `Total de horas do membro definido para ${valorLimpo}.`,
+            });
+        });
     });
 });
 
