@@ -4,10 +4,55 @@ const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const axios = require('axios');
+const rateLimit = require('express-rate-limit');
 
 const app = express();
-app.use(express.json());
-app.use(cors());
+
+// Necessário no Render para que o rate-limit identifique o IP real do cliente atrás do proxy
+app.set('trust proxy', 1);
+app.disable('x-powered-by');
+
+app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    next();
+});
+
+const allowedOrigins = [
+    'https://meteoro-3qa.pages.dev',
+    'http://localhost:3000',
+    'http://localhost:5173',
+];
+
+app.use(
+    cors({
+        origin: (origin, callback) => {
+            // Permite ferramentas/monitores sem origin (ex.: UptimeRobot) e origens autorizadas
+            if (!origin || allowedOrigins.includes(origin)) {
+                return callback(null, true);
+            }
+            return callback(new Error('Origem não autorizada pelo CORS.'));
+        },
+    })
+);
+
+app.use(express.json({ limit: '50kb' }));
+
+const emailLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 3,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { message: 'Muitas solicitações de código. Aguarde 15 minutos e tente novamente.' },
+});
+
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    max: 10,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { message: 'Muitas tentativas em sequência. Aguarde 15 minutos antes de tentar novamente.' },
+});
 
 const PORT = process.env.PORT || 8081;
 
@@ -98,7 +143,7 @@ app.get('/health', (req, res) => {
     });
 });
 
-app.post('/esqueci-senha', (req, res) => {
+app.post('/esqueci-senha', emailLimiter, (req, res) => {
     const { email } = req.body;
     if (!email) {
         return res.status(400).json({ message: 'Informe o e-mail.' });
@@ -164,15 +209,21 @@ app.post('/esqueci-senha', (req, res) => {
     );
 });
 
-app.post('/redefinir-senha', (req, res) => {
+app.post('/redefinir-senha', authLimiter, (req, res) => {
     const { email, codigo, novaSenha } = req.body;
 
     if (!email || !codigo || !novaSenha) {
         return res.status(400).json({ message: 'Preencha e-mail, código e nova senha.' });
     }
 
-    if (novaSenha.length < 4) {
-        return res.status(400).json({ message: 'A nova senha deve ter pelo menos 4 caracteres.' });
+    const senhaTexto = String(novaSenha);
+
+    if (senhaTexto.length < 6) {
+        return res.status(400).json({ message: 'A nova senha deve ter pelo menos 6 caracteres.' });
+    }
+
+    if (senhaTexto === '123456') {
+        return res.status(400).json({ message: 'Escolha uma senha diferente da senha padrão inicial.' });
     }
 
     const emailLimpo = String(email).trim().toLowerCase();
@@ -199,7 +250,7 @@ app.post('/redefinir-senha', (req, res) => {
                 return res.status(400).json({ message: 'Código inválido ou expirado.' });
             }
 
-            const novoHash = bcrypt.hashSync(novaSenha, 10);
+            const novoHash = bcrypt.hashSync(senhaTexto, 10);
 
             db.query(
                 'UPDATE Usuario SET Senha = ?, reset_token = NULL, reset_expires = NULL WHERE Id = ?',
@@ -217,7 +268,7 @@ app.post('/redefinir-senha', (req, res) => {
     );
 });
 
-app.post('/login', (req, res) => {
+app.post('/login', authLimiter, (req, res) => {
     const { email, senha } = req.body;
     const emailNormalizado = String(email || '').trim().toLowerCase();
 
@@ -240,7 +291,7 @@ app.post('/login', (req, res) => {
     });
 });
 
-app.post('/marcar-presenca', (req, res) => {
+app.post('/marcar-presenca', authLimiter, (req, res) => {
     const { email, senha } = req.body;
     const emailNormalizado = String(email || '').trim().toLowerCase();
 
