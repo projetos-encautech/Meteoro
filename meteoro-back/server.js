@@ -140,6 +140,12 @@ function ehHorarioRelatorioSextaGP() {
     return hora > 19 || (hora === 19 && minuto >= 5);
 }
 
+function ehHorarioResetDomingo() {
+    const { hora, minuto, diaSemana } = obterAgoraBrasilia();
+    if (diaSemana !== 'Sun') return false;
+    return hora === 23 && minuto >= 50;
+}
+
 function formatarEntradaBrasilia(dataEntrada) {
     try {
         return new Intl.DateTimeFormat('pt-BR', {
@@ -273,6 +279,7 @@ function buscarDadosSemanaisMembros(callback) {
                 WHERE h.IdUsuario = u.Id
                   AND h.Saida IS NOT NULL
                   AND h.Saida > h.Entrada
+                  AND (u.ultimo_reset_horas_em IS NULL OR h.Entrada >= u.ultimo_reset_horas_em)
                   AND DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) BETWEEN ? AND ?
             ), 0) AS segundos_fechados_semana,
             COALESCE((
@@ -285,6 +292,7 @@ function buscarDadosSemanaisMembros(callback) {
                 FROM Horarios h
                 WHERE h.IdUsuario = u.Id
                   AND h.Saida IS NULL
+                  AND (u.ultimo_reset_horas_em IS NULL OR h.Entrada >= u.ultimo_reset_horas_em)
                   AND DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) BETWEEN ? AND ?
             ), 0) AS segundos_aberto_semana,
             COALESCE((
@@ -679,6 +687,55 @@ function verificarEEnviarRelatorioSextaGP(callback) {
     );
 }
 
+let resetDomingoEmAndamento = false;
+
+function verificarEResetarHorasDomingo(callback) {
+    if (!ehHorarioResetDomingo()) {
+        if (callback) callback();
+        return;
+    }
+
+    if (resetDomingoEmAndamento) {
+        if (callback) callback();
+        return;
+    }
+
+    resetDomingoEmAndamento = true;
+    const { semanaInicio } = obterIntervaloSemanaBrasilia();
+
+    db.query(
+        'INSERT IGNORE INTO ResetsSemanais (semana_inicio, executado_em) VALUES (?, NOW())',
+        [semanaInicio],
+        (lockErr, lockRes) => {
+            if (lockErr) {
+                console.error('Erro ao registrar trava de reset dominical:', lockErr.code || lockErr.message);
+                resetDomingoEmAndamento = false;
+                if (callback) callback();
+                return;
+            }
+
+            if (!lockRes || lockRes.affectedRows === 0) {
+                resetDomingoEmAndamento = false;
+                if (callback) callback();
+                return;
+            }
+
+            db.query(
+                "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()",
+                (upErr) => {
+                    if (upErr) {
+                        console.error('Erro ao zerar horas no domingo 23:50:', upErr.code || upErr.message);
+                    } else {
+                        console.log(`Horas zeradas automaticamente no domingo às 23:50 (semana ${semanaInicio}).`);
+                    }
+                    resetDomingoEmAndamento = false;
+                    if (callback) callback();
+                }
+            );
+        }
+    );
+}
+
 let limpezaEmAndamento = false;
 
 // Encerra pontos esquecidos abertos (dias anteriores ou após as 19h de Brasília) e envia 1 e-mail por registro
@@ -773,10 +830,13 @@ app.get('/health', (req, res) => {
         // 1) encerrar pontos esquecidos após 19h
         // 2) notificar membros que atingiram a meta semanal
         // 3) na sexta a partir das 19:05, enviar aviso individual aos pendentes e relatório consolidado para gp@encautech.com
+        // 4) no domingo a partir das 23:50, zerar todas as horas no banco
         limparPontosExpirados(() => {
             verificarENotificarMetasSemanais(() => {
                 verificarEEnviarAvisosPendenciaSexta(() => {
-                    verificarEEnviarRelatorioSextaGP();
+                    verificarEEnviarRelatorioSextaGP(() => {
+                        verificarEResetarHorasDomingo();
+                    });
                 });
             });
         });
@@ -1232,6 +1292,40 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
                     modo === 'somar'
                         ? `Adicionado +${valorLimpo} ao total de horas do membro.`
                         : `Total de horas do membro definido para ${valorLimpo}.`,
+            });
+        });
+    });
+});
+
+app.post('/admin/zerar-horas', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, usuarioId } = req.body;
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const idLimpo = usuarioId ? Number(usuarioId) : null;
+        const sql = idLimpo
+            ? "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW() WHERE Id = ?"
+            : "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()";
+        const params = idLimpo ? [idLimpo] : [];
+
+        db.query(sql, params, (err, result) => {
+            if (err) {
+                console.error('Erro ao zerar horas manualmente:', err);
+                return res.status(500).json({ message: 'Erro ao zerar horas no banco de dados.' });
+            }
+            if (idLimpo && (!result || result.affectedRows === 0)) {
+                return res.status(404).json({ message: 'Membro não encontrado.' });
+            }
+            return res.json({
+                message: idLimpo
+                    ? 'Horas do membro zeradas com sucesso no banco de dados.'
+                    : 'Horas de todos os membros zeradas com sucesso no banco de dados.',
             });
         });
     });
