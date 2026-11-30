@@ -76,6 +76,65 @@ const db = mysql.createPool({
     }
 });
 
+const estadoJobs = {
+    limpezaExpirados: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
+    metasSemanais: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
+    avisosPendenciaSexta: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
+    relatorioSextaGP: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
+    resetDomingo: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
+};
+
+function atualizarEstadoJob(nomeJob, ok, detalhe = '') {
+    estadoJobs[nomeJob] = {
+        ultimaExecucao: new Date().toISOString(),
+        ok,
+        detalhe,
+    };
+}
+
+function executarEmTransacao(workFn) {
+    return new Promise((resolve, reject) => {
+        db.getConnection((connErr, conn) => {
+            if (connErr) return reject(connErr);
+
+            conn.beginTransaction((txErr) => {
+                if (txErr) {
+                    conn.release();
+                    return reject(txErr);
+                }
+
+                const queryTx = (sql, params = []) =>
+                    new Promise((resQuery, rejQuery) => {
+                        conn.query(sql, params, (qErr, rows) => {
+                            if (qErr) return rejQuery(qErr);
+                            return resQuery(rows);
+                        });
+                    });
+
+                workFn(queryTx)
+                    .then((resultado) => {
+                        conn.commit((commitErr) => {
+                            if (commitErr) {
+                                return conn.rollback(() => {
+                                    conn.release();
+                                    reject(commitErr);
+                                });
+                            }
+                            conn.release();
+                            return resolve(resultado);
+                        });
+                    })
+                    .catch((err) => {
+                        conn.rollback(() => {
+                            conn.release();
+                            reject(err);
+                        });
+                    });
+            });
+        });
+    });
+}
+
 db.on('error', (err) => {
     console.error('Erro no pool do banco de dados:', err.code || err.message, err);
 });
@@ -422,6 +481,7 @@ async function verificarENotificarMetasSemanais(callback) {
     buscarDadosSemanaisMembros(async (err, membros) => {
         if (err) {
             console.error('Erro ao consultar metas semanais para notificação:', err.code || err.message);
+            atualizarEstadoJob('metasSemanais', false, err.code || err.message);
             verificacaoMetasEmAndamento = false;
             if (callback) callback();
             return;
@@ -435,6 +495,9 @@ async function verificarENotificarMetasSemanais(callback) {
                 !m.ja_notificado_semana &&
                 m.Email
         );
+
+        let enviados = 0;
+        let falhas = 0;
 
         for (const membro of elegiveis) {
             try {
@@ -478,13 +541,16 @@ async function verificarENotificarMetasSemanais(callback) {
                         `,
                     });
 
+                    enviados += 1;
                     console.log(`E-mail de meta semanal enviada para ${membro.Email} (${membro.semana_inicio})`);
                 }
             } catch (mailErr) {
+                falhas += 1;
                 console.error(`Erro ao enviar e-mail de meta para ${membro.Email}:`, mailErr.response?.data || mailErr.message);
             }
         }
 
+        atualizarEstadoJob('metasSemanais', falhas === 0, `enviados=${enviados}, falhas=${falhas}`);
         verificacaoMetasEmAndamento = false;
         if (callback) callback();
     });
@@ -508,6 +574,7 @@ function verificarEEnviarAvisosPendenciaSexta(callback) {
     buscarDadosSemanaisMembros(async (err, membros) => {
         if (err) {
             console.error('Erro ao buscar membros para aviso individual de meta não cumprida:', err.code || err.message);
+            atualizarEstadoJob('avisosPendenciaSexta', false, err.code || err.message);
             avisosPendenciaSextaEmAndamento = false;
             if (callback) callback();
             return;
@@ -521,6 +588,9 @@ function verificarEEnviarAvisosPendenciaSexta(callback) {
                 !m.ja_notificado_pendencia_semana &&
                 m.Email
         );
+
+        let enviados = 0;
+        let falhas = 0;
 
         for (const membro of pendentes) {
             try {
@@ -562,13 +632,16 @@ function verificarEEnviarAvisosPendenciaSexta(callback) {
                         `,
                     });
 
+                    enviados += 1;
                     console.log(`Aviso pessoal de meta não cumprida enviado para ${membro.Email} (${membro.semana_inicio})`);
                 }
             } catch (mailErr) {
+                falhas += 1;
                 console.error(`Erro ao enviar aviso de pendência para ${membro.Email}:`, mailErr.response?.data || mailErr.message);
             }
         }
 
+        atualizarEstadoJob('avisosPendenciaSexta', falhas === 0, `enviados=${enviados}, falhas=${falhas}`);
         avisosPendenciaSextaEmAndamento = false;
         if (callback) callback();
     });
@@ -596,12 +669,14 @@ function verificarEEnviarRelatorioSextaGP(callback) {
         (checkErr, existing) => {
             if (checkErr) {
                 console.error('Erro ao checar envio do relatório semanal GP:', checkErr.code || checkErr.message);
+                atualizarEstadoJob('relatorioSextaGP', false, checkErr.code || checkErr.message);
                 relatorioSextaEmAndamento = false;
                 if (callback) callback();
                 return;
             }
 
             if (existing && existing.length > 0) {
+                atualizarEstadoJob('relatorioSextaGP', true, `ja_enviado=${semanaInicio}`);
                 relatorioSextaEmAndamento = false;
                 if (callback) callback();
                 return;
@@ -610,6 +685,7 @@ function verificarEEnviarRelatorioSextaGP(callback) {
             buscarDadosSemanaisMembros(async (err, membros) => {
                 if (err) {
                     console.error('Erro ao buscar dados semanais para relatório GP:', err.code || err.message);
+                    atualizarEstadoJob('relatorioSextaGP', false, err.code || err.message);
                     relatorioSextaEmAndamento = false;
                     if (callback) callback();
                     return;
@@ -618,6 +694,7 @@ function verificarEEnviarRelatorioSextaGP(callback) {
                 const ativosForaFerias = (membros || []).filter((m) => !m.em_ferias);
 
                 if (ativosForaFerias.length === 0) {
+                    atualizarEstadoJob('relatorioSextaGP', true, 'sem_membros_ativos');
                     relatorioSextaEmAndamento = false;
                     if (callback) callback();
                     return;
@@ -627,6 +704,7 @@ function verificarEEnviarRelatorioSextaGP(callback) {
                 const motivoSemana = ativosForaFerias[0]?.motivo_semana || null;
 
                 if (Number(metaGeralSemana) === 0) {
+                    atualizarEstadoJob('relatorioSextaGP', true, 'meta_zero');
                     relatorioSextaEmAndamento = false;
                     if (callback) callback();
                     return;
@@ -707,9 +785,11 @@ function verificarEEnviarRelatorioSextaGP(callback) {
                             `,
                         });
 
+                        atualizarEstadoJob('relatorioSextaGP', true, `enviado=${semanaInicio}`);
                         console.log(`Relatório semanal GP enviado para ${GP_REPORT_EMAIL} (${semanaInicio})`);
                     }
                 } catch (errEnvio) {
+                    atualizarEstadoJob('relatorioSextaGP', false, errEnvio.response?.data?.message || errEnvio.message);
                     console.error('Erro ao enviar relatório semanal para GP:', errEnvio.response?.data || errEnvio.message);
                 } finally {
                     relatorioSextaEmAndamento = false;
@@ -722,7 +802,7 @@ function verificarEEnviarRelatorioSextaGP(callback) {
 
 let resetDomingoEmAndamento = false;
 
-function verificarEResetarHorasDomingo(callback) {
+async function verificarEResetarHorasDomingo(callback) {
     if (!ehHorarioResetDomingo()) {
         if (callback) callback();
         return;
@@ -736,51 +816,38 @@ function verificarEResetarHorasDomingo(callback) {
     resetDomingoEmAndamento = true;
     const { semanaInicio } = obterIntervaloSemanaBrasilia();
 
-    db.query(
-        'INSERT IGNORE INTO ResetsSemanais (semana_inicio, executado_em) VALUES (?, NOW())',
-        [semanaInicio],
-        (lockErr, lockRes) => {
-            if (lockErr) {
-                console.error('Erro ao registrar trava de reset dominical:', lockErr.code || lockErr.message);
-                resetDomingoEmAndamento = false;
-                if (callback) callback();
-                return;
-            }
+    try {
+        const resTx = await executarEmTransacao(async (queryTx) => {
+            const lockRes = await queryTx(
+                'INSERT IGNORE INTO ResetsSemanais (semana_inicio, executado_em) VALUES (?, NOW())',
+                [semanaInicio]
+            );
 
             if (!lockRes || lockRes.affectedRows === 0) {
-                resetDomingoEmAndamento = false;
-                if (callback) callback();
-                return;
+                return { executado: false, removidos: 0 };
             }
 
-            db.query(
-                "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()",
-                (upErr) => {
-                    if (upErr) {
-                        console.error('Erro ao zerar horas no domingo 23:50:', upErr.code || upErr.message);
-                        resetDomingoEmAndamento = false;
-                        if (callback) callback();
-                        return;
-                    }
+            await queryTx("UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()");
+            const delRes = await queryTx(
+                'DELETE FROM Horarios WHERE Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)'
+            );
 
-                    db.query(
-                        'DELETE FROM Horarios WHERE Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)',
-                        (delErr, delRes) => {
-                            if (delErr) {
-                                console.error('Erro ao limpar horários antigos no reset de domingo:', delErr.code || delErr.message);
-                            } else {
-                                console.log(
-                                    `Horas zeradas automaticamente no domingo às 23:50 (semana ${semanaInicio}) e ${delRes?.affectedRows || 0} registros com mais de 15 dias removidos.`
-                                );
-                            }
-                            resetDomingoEmAndamento = false;
-                            if (callback) callback();
-                        }
-                    );
-                }
+            return { executado: true, removidos: delRes?.affectedRows || 0 };
+        });
+
+        if (resTx.executado) {
+            console.log(
+                `Horas zeradas automaticamente no domingo às 23:50 (semana ${semanaInicio}) e ${resTx.removidos} registros com mais de 15 dias removidos.`
             );
         }
-    );
+        atualizarEstadoJob('resetDomingo', true, `semana=${semanaInicio}, removidos=${resTx.removidos}`);
+    } catch (txErr) {
+        console.error('Erro na transação de reset dominical:', txErr.code || txErr.message);
+        atualizarEstadoJob('resetDomingo', false, txErr.code || txErr.message);
+    } finally {
+        resetDomingoEmAndamento = false;
+        if (callback) callback();
+    }
 }
 
 let limpezaEmAndamento = false;
@@ -808,59 +875,73 @@ function limparPontosExpirados(callback) {
     db.query(sqlBuscarExpirados, async (err, registros) => {
         if (err) {
             console.error('Erro ao buscar pontos expirados:', err.code || err.message);
+            atualizarEstadoJob('limpezaExpirados', false, err.code || err.message);
             limpezaEmAndamento = false;
             if (callback) callback();
             return;
         }
 
         if (!registros || registros.length === 0) {
+            atualizarEstadoJob('limpezaExpirados', true, 'sem_expirados');
             limpezaEmAndamento = false;
             if (callback) callback();
             return;
         }
 
+        let fechados = 0;
+        let falhas = 0;
+
         for (const item of registros) {
             try {
-                const updateResult = await new Promise((resolve, reject) => {
-                    const sqlFechar = `
-                        UPDATE Horarios h
-                        INNER JOIN Usuario u ON u.Id = h.IdUsuario
-                        SET h.Saida = h.Entrada,
-                            h.aviso_ponto_aberto_enviado = 1,
-                            u.esta_na_sede = 0
-                        WHERE h.Id = ?
-                          AND h.Saida IS NULL
-                          AND h.aviso_ponto_aberto_enviado = 0
-                    `;
-                    db.query(sqlFechar, [item.HorarioId], (upErr, resUp) => {
-                        if (upErr) return reject(upErr);
-                        resolve(resUp);
-                    });
+                const fechouNoBanco = await executarEmTransacao(async (queryTx) => {
+                    const upHor = await queryTx(
+                        `
+                        UPDATE Horarios
+                        SET Saida = Entrada,
+                            aviso_ponto_aberto_enviado = 1
+                        WHERE Id = ?
+                          AND Saida IS NULL
+                          AND aviso_ponto_aberto_enviado = 0
+                        `,
+                        [item.HorarioId]
+                    );
+
+                    if (!upHor || upHor.affectedRows === 0) {
+                        return false;
+                    }
+
+                    await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [item.UsuarioId]);
+                    return true;
                 });
 
-                if (updateResult && updateResult.affectedRows > 0 && item.Email) {
-                    const entradaFormatada = formatarEntradaBrasilia(item.Entrada);
-                    await enviarEmailBrevo({
-                        toEmail: item.Email,
-                        toName: item.Nome,
-                        subject: 'Aviso: Ponto eletrônico deixado em aberto - Meteoro (Encautech)',
-                        htmlContent: `
-                            <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
-                                <h2>Ponto Eletrônico em Aberto - Meteoro</h2>
-                                <p>Olá, <strong>${item.Nome}</strong>.</p>
-                                <p>Identificamos que o seu ponto aberto em <strong>${entradaFormatada}</strong> não foi encerrado até o fim do expediente (segunda a sexta, das <strong>07:00 às 19:00</strong>).</p>
-                                <p>Para evitar contagem indevida no ranking de horas e liberar o seu próximo acesso, o sistema encerrou esse registro automaticamente sem contabilizar horas.</p>
-                                <p>Caso precise ajustar algum horário válido desse dia, entre em contato com a diretoria.</p>
-                            </div>
-                        `,
-                    });
-                    console.log(`Aviso de ponto aberto enviado via Brevo para ${item.Email}`);
+                if (fechouNoBanco) {
+                    fechados += 1;
+                    if (item.Email) {
+                        const entradaFormatada = formatarEntradaBrasilia(item.Entrada);
+                        await enviarEmailBrevo({
+                            toEmail: item.Email,
+                            toName: item.Nome,
+                            subject: 'Aviso: Ponto eletrônico deixado em aberto - Meteoro (Encautech)',
+                            htmlContent: `
+                                <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                                    <h2>Ponto Eletrônico em Aberto - Meteoro</h2>
+                                    <p>Olá, <strong>${item.Nome}</strong>.</p>
+                                    <p>Identificamos que o seu ponto aberto em <strong>${entradaFormatada}</strong> não foi encerrado até o fim do expediente (segunda a sexta, das <strong>07:00 às 19:00</strong>).</p>
+                                    <p>Para evitar contagem indevida no ranking de horas e liberar o seu próximo acesso, o sistema encerrou esse registro automaticamente sem contabilizar horas.</p>
+                                    <p>Caso precise ajustar algum horário válido desse dia, entre em contato com a diretoria.</p>
+                                </div>
+                            `,
+                        });
+                        console.log(`Aviso de ponto aberto enviado via Brevo para ${item.Email}`);
+                    }
                 }
             } catch (procErr) {
+                falhas += 1;
                 console.error(`Erro ao processar ponto expirado (${item.Email}):`, procErr.response?.data || procErr.message);
             }
         }
 
+        atualizarEstadoJob('limpezaExpirados', falhas === 0, `fechados=${fechados}, falhas=${falhas}`);
         limpezaEmAndamento = false;
         if (callback) callback();
     });
@@ -881,7 +962,11 @@ app.get('/health', (req, res) => {
                 });
             });
         });
-        return res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+        return res.status(200).json({
+            status: 'ok',
+            timestamp: new Date().toISOString(),
+            jobs: estadoJobs,
+        });
     });
 });
 
@@ -970,7 +1055,7 @@ app.post('/redefinir-senha', authLimiter, (req, res) => {
     const codigoLimpo = String(codigo).trim();
 
     db.query(
-        'SELECT Id, reset_token, reset_expires FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1',
+        'SELECT Id, Senha, reset_token, reset_expires FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1',
         [emailLimpo],
         (err, results) => {
             if (err) {
@@ -988,6 +1073,10 @@ app.post('/redefinir-senha', authLimiter, (req, res) => {
 
             if (!usuario.reset_token || usuario.reset_token !== codigoLimpo || expirou) {
                 return res.status(400).json({ message: 'Código inválido ou expirado.' });
+            }
+
+            if (usuario.Senha && bcrypt.compareSync(senhaTexto, String(usuario.Senha))) {
+                return res.status(400).json({ message: 'Escolha uma senha diferente da senha atual.' });
             }
 
             const novoHash = bcrypt.hashSync(senhaTexto, 10);
@@ -1050,7 +1139,7 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
     limparPontosExpirados(() => {
         const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas, primeiro_login FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
 
-        db.query(sqlSelectUser, [emailNormalizado], (err, data) => {
+        db.query(sqlSelectUser, [emailNormalizado], async (err, data) => {
             if (err) {
                 return res.status(500).json({ message: 'Erro no Login', error: err });
             }
@@ -1069,35 +1158,32 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
                     }
 
                     if (Number(user.esta_na_sede) !== 1) {
-                        const usuarioSeguro = [{
-                            Id: user.Id,
-                            esta_na_sede: 1,
-                            horas: user.horas
-                        }];
-
-                        // Atualização condicional evita abertura dupla em cliques simultâneos
-                        db.query(
-                            'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ? AND esta_na_sede <> 1',
-                            [user.Id],
-                            (upErr, upRes) => {
-                                if (upErr) {
-                                    return res.status(500).json({ message: 'Erro ao Atualizar Presenca do Usuario', error: upErr });
-                                }
+                        try {
+                            const abriu = await executarEmTransacao(async (queryTx) => {
+                                const upRes = await queryTx(
+                                    'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ? AND esta_na_sede <> 1',
+                                    [user.Id]
+                                );
                                 if (!upRes || upRes.affectedRows === 0) {
-                                    return res.json('Informações incorretas');
+                                    return false;
                                 }
+                                await queryTx('INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())', [user.Id]);
+                                return true;
+                            });
 
-                                db.query('INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())', [user.Id], (insertErr) => {
-                                    if (insertErr) {
-                                        console.error('Erro ao inserir entrada após marcar presença; revertendo esta_na_sede:', insertErr);
-                                        db.query('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [user.Id], () => {});
-                                        return res.status(500).json({ message: 'Erro ao Inserir nova Entrada em Horarios', error: insertErr });
-                                    }
-                                    return res.json(usuarioSeguro);
-                                });
+                            if (!abriu) {
+                                return res.json('Informações incorretas');
                             }
-                        );
-                        return;
+
+                            return res.json([{
+                                Id: user.Id,
+                                esta_na_sede: 1,
+                                horas: user.horas,
+                            }]);
+                        } catch (txErr) {
+                            console.error('Erro na transação ao marcar presença:', txErr);
+                            return res.status(500).json({ message: 'Erro ao registrar presença', error: txErr });
+                        }
                     }
                 }
             }
@@ -1114,7 +1200,7 @@ app.post('/marcar-saida', (req, res) => {
     }
 
     limparPontosExpirados(() => {
-        db.query('SELECT Id, esta_na_sede FROM Usuario WHERE Id = ? LIMIT 1', [idLimpo], (err, data) => {
+        db.query('SELECT Id, esta_na_sede FROM Usuario WHERE Id = ? LIMIT 1', [idLimpo], async (err, data) => {
             if (err) {
                 return res.status(500).json({ message: 'Erro no Login', error: err });
             }
@@ -1122,59 +1208,56 @@ app.post('/marcar-saida', (req, res) => {
                 return res.json('Informações incorretas');
             }
 
-            db.query(
-                'SELECT Id, Entrada FROM Horarios WHERE Saida IS NULL AND IdUsuario = ? ORDER BY Id DESC LIMIT 1',
-                [idLimpo],
-                (slHErr, slHora) => {
-                    if (slHErr) {
-                        return res.status(500).json({ message: 'Erro no Select Horario', error: slHErr });
-                    }
-                    if (!slHora || slHora.length === 0) {
-                        db.query('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idLimpo], () => {});
-                        return res.status(400).json({ message: 'Registro de entrada em aberto não encontrado' });
-                    }
-
-                    const horarioAberto = slHora[0];
-
-                    // Trava no registro específico em aberto para impedir dupla contagem de horas
-                    db.query(
-                        'UPDATE Horarios SET Saida = NOW() WHERE Id = ? AND Saida IS NULL',
-                        [horarioAberto.Id],
-                        (upSErr, upSRes) => {
-                            if (upSErr) {
-                                return res.status(500).json({ message: 'Erro no Update Saida', error: upSErr });
-                            }
-                            if (!upSRes || upSRes.affectedRows === 0) {
-                                return res.json('Informações incorretas');
-                            }
-
-                            db.query('SELECT Saida FROM Horarios WHERE Id = ? LIMIT 1', [horarioAberto.Id], (slHSErr, slHSaida) => {
-                                if (slHSErr) {
-                                    return res.status(500).json({ message: 'Erro na consulta do Select Saida Horarios', error: slHSErr });
-                                }
-
-                                const horaFormatada = calcularDiferencaHHMMSS(
-                                    horarioAberto.Entrada,
-                                    slHSaida?.[0]?.Saida || new Date(),
-                                    12
-                                );
-
-                                db.query(
-                                    'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?',
-                                    [horaFormatada, idLimpo],
-                                    (upErr) => {
-                                        if (upErr) {
-                                            return res.status(500).json({ message: 'Erro no Update Presenca no Usuario', error: upErr });
-                                        }
-                                        verificarENotificarMetasSemanais();
-                                        return res.json('Saida marcada com sucesso');
-                                    }
-                                );
-                            });
-                        }
+            try {
+                const outcome = await executarEmTransacao(async (queryTx) => {
+                    const horarios = await queryTx(
+                        'SELECT Id, Entrada FROM Horarios WHERE Saida IS NULL AND IdUsuario = ? ORDER BY Id DESC LIMIT 1 FOR UPDATE',
+                        [idLimpo]
                     );
+
+                    if (!horarios || horarios.length === 0) {
+                        await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idLimpo]);
+                        return { status: 'sem_aberto' };
+                    }
+
+                    const horarioAberto = horarios[0];
+                    const upSaida = await queryTx(
+                        'UPDATE Horarios SET Saida = NOW() WHERE Id = ? AND Saida IS NULL',
+                        [horarioAberto.Id]
+                    );
+
+                    if (!upSaida || upSaida.affectedRows === 0) {
+                        return { status: 'ja_fechado' };
+                    }
+
+                    const rowsSaida = await queryTx('SELECT Saida FROM Horarios WHERE Id = ? LIMIT 1', [horarioAberto.Id]);
+                    const horaFormatada = calcularDiferencaHHMMSS(
+                        horarioAberto.Entrada,
+                        rowsSaida?.[0]?.Saida || new Date(),
+                        12
+                    );
+
+                    await queryTx(
+                        'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?',
+                        [horaFormatada, idLimpo]
+                    );
+
+                    return { status: 'ok' };
+                });
+
+                if (outcome.status === 'sem_aberto') {
+                    return res.status(400).json({ message: 'Registro de entrada em aberto não encontrado' });
                 }
-            );
+                if (outcome.status === 'ja_fechado') {
+                    return res.json('Informações incorretas');
+                }
+
+                verificarENotificarMetasSemanais();
+                return res.json('Saida marcada com sucesso');
+            } catch (txErr) {
+                console.error('Erro na transação ao marcar saída:', txErr);
+                return res.status(500).json({ message: 'Erro ao registrar saída', error: txErr });
+            }
         });
     });
 });
@@ -1246,7 +1329,7 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'Informe um ID válido do membro (usuarioId).' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(adminEmail, adminSenha, async (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         }
@@ -1254,63 +1337,71 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
             return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
         }
 
-        const sqlAberto = 'SELECT Id, Entrada FROM Horarios WHERE IdUsuario = ? AND Saida IS NULL ORDER BY Id DESC LIMIT 1';
-        db.query(sqlAberto, [idUsuarioLimpo], (slErr, horarios) => {
-            if (slErr) {
-                return res.status(500).json({ message: 'Erro ao consultar ponto aberto.' });
-            }
+        try {
+            const outcome = await executarEmTransacao(async (queryTx) => {
+                const horarios = await queryTx(
+                    'SELECT Id, Entrada FROM Horarios WHERE IdUsuario = ? AND Saida IS NULL ORDER BY Id DESC LIMIT 1 FOR UPDATE',
+                    [idUsuarioLimpo]
+                );
 
-            if (!horarios || horarios.length === 0) {
-                db.query('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idUsuarioLimpo], (upUserErr) => {
-                    if (upUserErr) {
-                        return res.status(500).json({ message: 'Erro ao liberar status do membro.' });
-                    }
-                    registrarAuditoriaAdmin(admin, 'FECHAR_PONTO_SEM_ABERTO', `usuarioId=${idUsuarioLimpo}`);
-                    return res.json({ message: 'Nenhum horário aberto encontrado; status esta_na_sede ajustado para 0.' });
-                });
-                return;
-            }
-
-            const horario = horarios[0];
-            const agora = new Date();
-            const deveContabilizar = Boolean(contabilizarHoras);
-            const acrescimoFormatado = deveContabilizar ? calcularDiferencaHHMMSS(horario.Entrada, agora, 12) : '00:00:00';
-            const saidaDestino = deveContabilizar ? agora : horario.Entrada;
-
-            db.query(
-                'UPDATE Horarios SET Saida = ? WHERE Id = ? AND Saida IS NULL',
-                [saidaDestino, horario.Id],
-                (upHErr, upHRes) => {
-                    if (upHErr) {
-                        return res.status(500).json({ message: 'Erro ao encerrar registro em Horarios.' });
-                    }
-                    if (!upHRes || upHRes.affectedRows === 0) {
-                        return res.status(409).json({ message: 'Este ponto já havia sido encerrado.' });
-                    }
-
-                    const sqlAtualizaUsuario = deveContabilizar
-                        ? 'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?'
-                        : 'UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?';
-                    const paramsUsuario = deveContabilizar ? [acrescimoFormatado, idUsuarioLimpo] : [idUsuarioLimpo];
-
-                    db.query(sqlAtualizaUsuario, paramsUsuario, (upUErr) => {
-                        if (upUErr) {
-                            return res.status(500).json({ message: 'Erro ao atualizar usuário.' });
-                        }
-                        registrarAuditoriaAdmin(
-                            admin,
-                            'FECHAR_PONTO',
-                            `usuarioId=${idUsuarioLimpo}, contabilizarHoras=${deveContabilizar}, acrescimo=${acrescimoFormatado}`
-                        );
-                        return res.json({
-                            message: deveContabilizar
-                                ? `Ponto encerrado e +${acrescimoFormatado} contabilizados.`
-                                : 'Ponto encerrado sem adicionar horas ao ranking.',
-                        });
-                    });
+                if (!horarios || horarios.length === 0) {
+                    await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idUsuarioLimpo]);
+                    return { tipo: 'sem_aberto' };
                 }
+
+                const horario = horarios[0];
+                const agora = new Date();
+                const deveContabilizar = Boolean(contabilizarHoras);
+                const acrescimoFormatado = deveContabilizar
+                    ? calcularDiferencaHHMMSS(horario.Entrada, agora, 12)
+                    : '00:00:00';
+                const saidaDestino = deveContabilizar ? agora : horario.Entrada;
+
+                const upHor = await queryTx(
+                    'UPDATE Horarios SET Saida = ? WHERE Id = ? AND Saida IS NULL',
+                    [saidaDestino, horario.Id]
+                );
+
+                if (!upHor || upHor.affectedRows === 0) {
+                    return { tipo: 'ja_encerrado' };
+                }
+
+                if (deveContabilizar) {
+                    await queryTx(
+                        'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?',
+                        [acrescimoFormatado, idUsuarioLimpo]
+                    );
+                } else {
+                    await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idUsuarioLimpo]);
+                }
+
+                return { tipo: 'fechado', deveContabilizar, acrescimoFormatado };
+            });
+
+            if (outcome.tipo === 'sem_aberto') {
+                registrarAuditoriaAdmin(admin, 'FECHAR_PONTO_SEM_ABERTO', `usuarioId=${idUsuarioLimpo}`);
+                return res.json({ message: 'Nenhum horário aberto encontrado; status esta_na_sede ajustado para 0.' });
+            }
+
+            if (outcome.tipo === 'ja_encerrado') {
+                return res.status(409).json({ message: 'Este ponto já havia sido encerrado.' });
+            }
+
+            registrarAuditoriaAdmin(
+                admin,
+                'FECHAR_PONTO',
+                `usuarioId=${idUsuarioLimpo}, contabilizarHoras=${outcome.deveContabilizar}, acrescimo=${outcome.acrescimoFormatado}`
             );
-        });
+
+            return res.json({
+                message: outcome.deveContabilizar
+                    ? `Ponto encerrado e +${outcome.acrescimoFormatado} contabilizados.`
+                    : 'Ponto encerrado sem adicionar horas ao ranking.',
+            });
+        } catch (txErr) {
+            console.error('Erro na transação ao fechar ponto manualmente:', txErr);
+            return res.status(500).json({ message: 'Erro ao encerrar o ponto do membro.' });
+        }
     });
 });
 
@@ -1363,7 +1454,7 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
 app.post('/admin/zerar-horas', authLimiter, (req, res) => {
     const { adminEmail, adminSenha, usuarioId } = req.body || {};
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(adminEmail, adminSenha, async (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         }
@@ -1376,44 +1467,46 @@ app.post('/admin/zerar-horas', authLimiter, (req, res) => {
             return res.status(400).json({ message: 'ID de membro inválido.' });
         }
 
-        const sql = idLimpo
-            ? "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW() WHERE Id = ?"
-            : "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()";
-        const params = idLimpo ? [idLimpo] : [];
+        try {
+            const outcome = await executarEmTransacao(async (queryTx) => {
+                const sqlUp = idLimpo
+                    ? "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW() WHERE Id = ?"
+                    : "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()";
+                const paramsUp = idLimpo ? [idLimpo] : [];
 
-        db.query(sql, params, (err, result) => {
-            if (err) {
-                console.error('Erro ao zerar horas manualmente:', err);
-                return res.status(500).json({ message: 'Erro ao zerar horas no banco de dados.' });
-            }
-            if (idLimpo && (!result || result.affectedRows === 0)) {
+                const upRes = await queryTx(sqlUp, paramsUp);
+                if (idLimpo && (!upRes || upRes.affectedRows === 0)) {
+                    return { encontrado: false, removidos: 0 };
+                }
+
+                const sqlLimpeza = idLimpo
+                    ? 'DELETE FROM Horarios WHERE IdUsuario = ? AND Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)'
+                    : 'DELETE FROM Horarios WHERE Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)';
+                const paramsLimpeza = idLimpo ? [idLimpo] : [];
+
+                const delRes = await queryTx(sqlLimpeza, paramsLimpeza);
+                return { encontrado: true, removidos: delRes?.affectedRows || 0 };
+            });
+
+            if (!outcome.encontrado) {
                 return res.status(404).json({ message: 'Membro não encontrado.' });
             }
 
-            const sqlLimpeza = idLimpo
-                ? 'DELETE FROM Horarios WHERE IdUsuario = ? AND Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)'
-                : 'DELETE FROM Horarios WHERE Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)';
-            const paramsLimpeza = idLimpo ? [idLimpo] : [];
+            registrarAuditoriaAdmin(
+                admin,
+                'ZERAR_HORAS',
+                `alvo=${idLimpo ? `usuarioId=${idLimpo}` : 'TODOS'}, removidos15d=${outcome.removidos}`
+            );
 
-            db.query(sqlLimpeza, paramsLimpeza, (delErr, delRes) => {
-                if (delErr) {
-                    console.error('Erro ao limpar horários antigos no reset manual:', delErr);
-                    return res.status(500).json({ message: 'Horas zeradas, mas houve erro ao limpar registros antigos.' });
-                }
-
-                const removidos = delRes?.affectedRows || 0;
-                registrarAuditoriaAdmin(
-                    admin,
-                    'ZERAR_HORAS',
-                    `alvo=${idLimpo ? `usuarioId=${idLimpo}` : 'TODOS'}, removidos15d=${removidos}`
-                );
-                return res.json({
-                    message: idLimpo
-                        ? `Horas do membro zeradas e ${removidos} registro(s) com mais de 15 dias removido(s) no banco.`
-                        : `Horas de todos os membros zeradas e ${removidos} registro(s) com mais de 15 dias removido(s) no banco.`,
-                });
+            return res.json({
+                message: idLimpo
+                    ? `Horas do membro zeradas e ${outcome.removidos} registro(s) com mais de 15 dias removido(s) no banco.`
+                    : `Horas de todos os membros zeradas e ${outcome.removidos} registro(s) com mais de 15 dias removido(s) no banco.`,
             });
-        });
+        } catch (txErr) {
+            console.error('Erro na transação ao zerar horas manualmente:', txErr);
+            return res.status(500).json({ message: 'Erro ao zerar horas no banco de dados.' });
+        }
     });
 });
 
@@ -1707,7 +1800,7 @@ app.post('/admin/usuarios/excluir', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'Informe um ID válido do usuário para exclusão.' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(adminEmail, adminSenha, async (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -1715,45 +1808,36 @@ app.post('/admin/usuarios/excluir', authLimiter, (req, res) => {
             return res.status(400).json({ message: 'Você não pode excluir o próprio usuário administrador em uso.' });
         }
 
-        db.query('SELECT Id, Nome, Email FROM Usuario WHERE Id = ? LIMIT 1', [idLimpo], (selErr, rows) => {
-            if (selErr) return res.status(500).json({ message: 'Erro ao localizar usuário.' });
-            if (!rows || rows.length === 0) {
+        try {
+            const outcome = await executarEmTransacao(async (queryTx) => {
+                const rows = await queryTx('SELECT Id, Nome, Email FROM Usuario WHERE Id = ? LIMIT 1', [idLimpo]);
+                if (!rows || rows.length === 0) {
+                    return { encontrado: false };
+                }
+
+                const alvo = rows[0];
+                await queryTx('DELETE FROM Horarios WHERE IdUsuario = ?', [idLimpo]);
+                await queryTx('DELETE FROM PeriodosFerias WHERE IdUsuario = ?', [idLimpo]);
+                const delRes = await queryTx('DELETE FROM Usuario WHERE Id = ?', [idLimpo]);
+
+                return { encontrado: Boolean(delRes && delRes.affectedRows > 0), alvo };
+            });
+
+            if (!outcome.encontrado) {
                 return res.status(404).json({ message: 'Usuário não encontrado.' });
             }
 
-            const alvo = rows[0];
+            registrarAuditoriaAdmin(
+                admin,
+                'EXCLUIR_USUARIO',
+                `usuarioId=${idLimpo}, nome=${outcome.alvo.Nome}, email=${outcome.alvo.Email}`
+            );
 
-            db.query('DELETE FROM Horarios WHERE IdUsuario = ?', [idLimpo], (delHorErr) => {
-                if (delHorErr) {
-                    console.error('Erro ao remover horários do usuário antes de excluir:', delHorErr);
-                    return res.status(500).json({ message: 'Erro ao limpar registros de ponto do usuário.' });
-                }
-
-                db.query('DELETE FROM PeriodosFerias WHERE IdUsuario = ?', [idLimpo], (delFerErr) => {
-                    if (delFerErr) {
-                        console.error('Erro ao remover férias individuais do usuário:', delFerErr);
-                        return res.status(500).json({ message: 'Erro ao limpar férias do usuário.' });
-                    }
-
-                    db.query('DELETE FROM Usuario WHERE Id = ?', [idLimpo], (delUsrErr, delRes) => {
-                        if (delUsrErr) {
-                            console.error('Erro ao excluir usuário:', delUsrErr);
-                            return res.status(500).json({ message: 'Erro ao excluir usuário.' });
-                        }
-                        if (!delRes || delRes.affectedRows === 0) {
-                            return res.status(404).json({ message: 'Usuário não encontrado.' });
-                        }
-
-                        registrarAuditoriaAdmin(
-                            admin,
-                            'EXCLUIR_USUARIO',
-                            `usuarioId=${idLimpo}, nome=${alvo.Nome}, email=${alvo.Email}`
-                        );
-                        return res.json({ message: `Usuário "${alvo.Nome}" excluído com sucesso.` });
-                    });
-                });
-            });
-        });
+            return res.json({ message: `Usuário "${outcome.alvo.Nome}" excluído com sucesso.` });
+        } catch (txErr) {
+            console.error('Erro na transação ao excluir usuário:', txErr);
+            return res.status(500).json({ message: 'Erro ao excluir usuário e seus registros vinculados.' });
+        }
     });
 });
 
