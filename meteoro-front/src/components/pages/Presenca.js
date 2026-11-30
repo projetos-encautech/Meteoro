@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import "bootstrap/dist/css/bootstrap.min.css";
 import Container from "react-bootstrap/Container";
 import Row from "react-bootstrap/Row";
@@ -12,25 +12,37 @@ import FooterEncautech from "../FooterEncautech";
 
 function Presenca() {
   const [atualizacaoKey, setAtualizacaoKey] = useState(0);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth >= 992 : true
+  );
+
+  useEffect(() => {
+    const handleResize = () => setIsDesktop(window.innerWidth >= 992);
+    window.addEventListener("resize", handleResize);
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
 
   const notificarAtualizacao = () => {
     setAtualizacaoKey((prev) => prev + 1);
   };
 
+  const alturaCardLista = isDesktop ? "86vh" : "auto";
+  const maxAlturaCardLista = isDesktop ? undefined : "420px";
+
   return (
     <Container fluid className="mx-0 px-0">
-      <Row className="mx-0 px-0">
-        <Col className="mx-0 px-0" md="auto">
+      <Row className="mx-0 px-0 flex-column flex-md-row">
+        <Col className="mx-0 px-0" xs={12} md="auto">
           <Sidebar />
         </Col>
 
-        <Col>
+        <Col className="mx-0 px-0" style={{ minWidth: 0 }}>
           <HeaderEncautech />
 
-          <Row className="mx-0 px-0">
-            <Col className="d-flex justify-content-center align-items-start">
+          <Row className="mx-0 px-2 px-md-3 g-3 my-1">
+            <Col xs={12} lg={4} className="d-flex justify-content-center align-items-start">
               <div className="card-bg rounded-3 w-100 border d-flex flex-column">
-                <div className="p-4 d-flex flex-column h-100">
+                <div className="p-3 p-md-4 d-flex flex-column h-100">
                   <div className="d-flex align-items-center justify-content-between">
                     <h4 className="m-0 h5 font-weight-bold text-dark">
                       Abra seu ponto
@@ -44,12 +56,12 @@ function Presenca() {
               </div>
             </Col>
 
-            <Col className="d-flex justify-content-center align-items-start">
+            <Col xs={12} lg={4} className="d-flex justify-content-center align-items-start">
               <div
-                className="overflow-scroll card-bg rounded-3 w-100 border d-flex flex-column"
-                style={{ height: "86vh" }}
+                className="overflow-auto card-bg rounded-3 w-100 border d-flex flex-column"
+                style={{ height: alturaCardLista, maxHeight: maxAlturaCardLista }}
               >
-                <div className="p-4 d-flex flex-column h-100">
+                <div className="p-3 p-md-4 d-flex flex-column h-100">
                   <div className="d-flex align-items-center justify-content-between">
                     <h4 className="m-0 h5 font-weight-bold text-dark">
                       Pontos abertos
@@ -71,12 +83,12 @@ function Presenca() {
               </div>
             </Col>
 
-            <Col className="d-flex justify-content-center align-items-start">
+            <Col xs={12} lg={4} className="d-flex justify-content-center align-items-start">
               <div
-                className="overflow-scroll card-bg rounded-3 w-100 border d-flex flex-column"
-                style={{ height: "86vh" }}
+                className="overflow-auto card-bg rounded-3 w-100 border d-flex flex-column"
+                style={{ height: alturaCardLista, maxHeight: maxAlturaCardLista }}
               >
-                <div className="p-4 d-flex flex-column h-100">
+                <div className="p-3 p-md-4 d-flex flex-column h-100">
                   <div className="d-flex align-items-center justify-content-between">
                     <h6 className="m-0 h5 font-weight-bold text-dark">
                       Ranking de horas
@@ -85,8 +97,8 @@ function Presenca() {
                       <i className="fas fa-user"></i>
                     </div>
                   </div>
+                  <CardHorasFeitas atualizacaoKey={atualizacaoKey} />
                 </div>
-                <CardHorasFeitas atualizacaoKey={atualizacaoKey} />
               </div>
             </Col>
           </Row>

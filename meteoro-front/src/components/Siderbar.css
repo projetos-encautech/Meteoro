@@ -1,0 +1,64 @@
+/* Desktop: mostra sidebar, esconde topbar */
+.meteoro-topbar-mobile {
+  display: none;
+}
+
+.meteoro-sidebar-desktop {
+  display: flex;
+  flex-shrink: 0;
+}
+
+/* Mobile: esconde sidebar vertical, mostra topbar no topo */
+@media (max-width: 768px) {
+  .meteoro-sidebar-desktop {
+    display: none;
+  }
+
+  .meteoro-topbar-mobile {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    height: 54px;
+    padding: 0 14px;
+    background-color: #ffa500;
+    color: #fff;
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  }
+
+  .meteoro-topbar-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 1rem;
+    letter-spacing: 0.5px;
+    color: #fff;
+  }
+
+  .meteoro-topbar-nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .meteoro-topbar-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    color: #fff;
+    text-decoration: none;
+    font-size: 0.875rem;
+    font-weight: 600;
+    background-color: rgba(255, 255, 255, 0.14);
+  }
+
+  .meteoro-topbar-link.active {
+    background-color: #db562b;
+  }
+}
