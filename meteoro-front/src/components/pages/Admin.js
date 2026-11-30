@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo, useRef } from "react";
 import Container from "@mui/material/Container";
 import Box from "@mui/material/Box";
 import Paper from "@mui/material/Paper";
@@ -20,8 +20,14 @@ import Checkbox from "@mui/material/Checkbox";
 import Divider from "@mui/material/Divider";
 import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
+import Stack from "@mui/material/Stack";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
+import InputAdornment from "@mui/material/InputAdornment";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
+import SearchIcon from "@mui/icons-material/Search";
+import ClearIcon from "@mui/icons-material/Clear";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import axios from "axios";
@@ -104,6 +110,8 @@ function obterSegundaFeiraAtualBrasilia() {
 }
 
 function Admin() {
+  const formUsuarioRef = useRef(null);
+
   const [adminEmail, setAdminEmail] = useState("");
   const [adminSenha, setAdminSenha] = useState("");
   const [autenticado, setAutenticado] = useState(false);
@@ -113,6 +121,10 @@ function Admin() {
   const [usuariosLista, setUsuariosLista] = useState([]);
   const [semanasConfiguradas, setSemanasConfiguradas] = useState([]);
   const [periodosFerias, setPeriodosFerias] = useState([]);
+
+  const [buscaUsuario, setBuscaUsuario] = useState("");
+  const [buscaPonto, setBuscaPonto] = useState("");
+  const [filtroStatusPonto, setFiltroStatusPonto] = useState("todos");
 
   const [carregandoResumo, setCarregandoResumo] = useState(false);
   const [fechandoUsuarioId, setFechandoUsuarioId] = useState(null);
@@ -136,7 +148,6 @@ function Admin() {
   const [salvandoFerias, setSalvandoFerias] = useState(false);
   const [removendoFeriasId, setRemovendoFeriasId] = useState(null);
 
-  // Estados de gerenciamento de usuários
   const [editandoUsuarioId, setEditandoUsuarioId] = useState(null);
   const [nomeUsuarioForm, setNomeUsuarioForm] = useState("");
   const [emailUsuarioForm, setEmailUsuarioForm] = useState("");
@@ -175,6 +186,9 @@ function Admin() {
     setUsuariosLista([]);
     setSemanasConfiguradas([]);
     setPeriodosFerias([]);
+    setBuscaUsuario("");
+    setBuscaPonto("");
+    setFiltroStatusPonto("todos");
     limparFormularioUsuario();
     fecharAlerta();
   };
@@ -187,6 +201,7 @@ function Admin() {
     setSenhaUsuarioForm("");
     setIsAdminForm(Number(usr.isAdmin) === 1);
     setPrimeiroLoginForm(Number(usr.primeiro_login) === 1);
+    formUsuarioRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
   const carregarDadosAdmin = useCallback(
@@ -540,6 +555,31 @@ function Admin() {
     }
   };
 
+  const usuariosFiltrados = useMemo(() => {
+    const termo = buscaUsuario.trim().toLowerCase();
+    if (!termo) return usuariosLista;
+    return usuariosLista.filter(
+      (usr) =>
+        String(usr.Nome || "").toLowerCase().includes(termo) ||
+        String(usr.Email || "").toLowerCase().includes(termo) ||
+        String(usr.Cargo || "").toLowerCase().includes(termo)
+    );
+  }, [usuariosLista, buscaUsuario]);
+
+  const registrosFiltrados = useMemo(() => {
+    const termo = buscaPonto.trim().toLowerCase();
+    return registrosDia.filter((reg) => {
+      const aberto = !reg.Saida;
+      if (filtroStatusPonto === "abertos" && !aberto) return false;
+      if (filtroStatusPonto === "encerrados" && aberto) return false;
+      if (!termo) return true;
+      return (
+        String(reg.Nome || "").toLowerCase().includes(termo) ||
+        String(reg.Cargo || "").toLowerCase().includes(termo)
+      );
+    });
+  }, [registrosDia, buscaPonto, filtroStatusPonto]);
+
   const pontosAbertos = registrosDia.filter((r) => !r.Saida);
   const bloqueadoHoras = salvandoHoras || zerandoHoras;
   const bloqueadoPainel = carregandoResumo || zerandoHoras;
@@ -547,17 +587,26 @@ function Admin() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <Container maxWidth="lg" sx={{ py: 4 }}>
-        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 3, flexWrap: "wrap", gap: 2 }}>
+      <Container maxWidth="lg" sx={{ py: { xs: 2, md: 4 }, px: { xs: 1.5, sm: 3 } }}>
+        <Box
+          sx={{
+            display: "flex",
+            flexDirection: { xs: "column", md: "row" },
+            justifyContent: "space-between",
+            alignItems: { xs: "stretch", md: "center" },
+            mb: 3,
+            gap: 2,
+          }}
+        >
           <Box>
-            <Typography variant="h4" fontWeight={700}>
+            <Typography variant="h4" fontWeight={700} sx={{ fontSize: { xs: "1.6rem", md: "2.125rem" } }}>
               Administração - Meteoro
             </Typography>
             <Typography variant="body2" color="text.secondary">
               Usuários, auditoria diária, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
             </Typography>
           </Box>
-          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
             {autenticado && (
               <>
                 <Button
@@ -566,6 +615,7 @@ function Admin() {
                   color="primary"
                   disabled={bloqueadoPainel}
                   onClick={() => carregarDadosAdmin()}
+                  fullWidth
                 >
                   {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
                 </Button>
@@ -575,15 +625,16 @@ function Admin() {
                   color="inherit"
                   disabled={bloqueadoPainel}
                   onClick={handleSairAdmin}
+                  fullWidth
                 >
                   Sair
                 </Button>
               </>
             )}
-            <Button variant="outlined" color="secondary" href="/presenca">
+            <Button variant="outlined" color="secondary" href="/presenca" fullWidth>
               Voltar para Presença
             </Button>
-          </Box>
+          </Stack>
         </Box>
 
         <Box sx={{ mb: 2 }}>
@@ -595,7 +646,7 @@ function Admin() {
         </Box>
 
         {!autenticado && (
-          <Paper elevation={2} sx={{ p: 3, mb: 3 }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
             <Typography variant="h6" fontWeight={600} sx={{ mb: 2 }}>
               Autenticação Administrativa
             </Typography>
@@ -631,6 +682,7 @@ function Admin() {
                     variant="contained"
                     color="primary"
                     disabled={bloqueadoPainel}
+                    sx={{ minHeight: 40 }}
                   >
                     {carregandoResumo ? "Carregando..." : "Acessar Painel"}
                   </Button>
@@ -642,7 +694,7 @@ function Admin() {
 
         {autenticado && (
           <>
-            <Paper elevation={2} sx={{ p: 3, mb: 3 }}>
+            <Paper ref={formUsuarioRef} elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
               <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
                 {editandoUsuarioId ? `Editar Usuário (ID #${editandoUsuarioId})` : "Adicionar Novo Usuário"}
               </Typography>
@@ -725,7 +777,11 @@ function Admin() {
                     />
                   </Grid>
                   <Grid item xs={12} md={5}>
-                    <Box sx={{ display: "flex", gap: 1, justifyContent: { xs: "stretch", md: "flex-end" } }}>
+                    <Stack
+                      direction={{ xs: "column", sm: "row" }}
+                      spacing={1}
+                      justifyContent={{ xs: "stretch", md: "flex-end" }}
+                    >
                       {editandoUsuarioId && (
                         <Button
                           type="button"
@@ -733,6 +789,7 @@ function Admin() {
                           color="inherit"
                           disabled={salvandoUsuario || zerandoHoras}
                           onClick={limparFormularioUsuario}
+                          fullWidth
                         >
                           Cancelar Edição
                         </Button>
@@ -742,6 +799,7 @@ function Admin() {
                         variant="contained"
                         color="primary"
                         disabled={salvandoUsuario || zerandoHoras}
+                        fullWidth
                       >
                         {salvandoUsuario
                           ? "Salvando..."
@@ -749,17 +807,112 @@ function Admin() {
                           ? "Salvar Alterações"
                           : "Adicionar Usuário"}
                       </Button>
-                    </Box>
+                    </Stack>
                   </Grid>
                 </Grid>
               </Box>
 
               <Divider sx={{ my: 3 }} />
 
-              <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1.5 }}>
-                Todos os Usuários do Sistema ({usuariosLista.length})
-              </Typography>
-              <TableContainer>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: { xs: "column", sm: "row" },
+                  justifyContent: "space-between",
+                  alignItems: { xs: "stretch", sm: "center" },
+                  gap: 1.5,
+                  mb: 2,
+                }}
+              >
+                <Typography variant="subtitle1" fontWeight={600}>
+                  Usuários do Sistema ({usuariosFiltrados.length}/{usuariosLista.length})
+                </Typography>
+                <TextField
+                  size="small"
+                  placeholder="Buscar nome, e-mail ou cargo..."
+                  value={buscaUsuario}
+                  onChange={(e) => setBuscaUsuario(e.target.value)}
+                  sx={{ minWidth: { xs: "100%", sm: 280 } }}
+                  InputProps={{
+                    startAdornment: (
+                      <InputAdornment position="start">
+                        <SearchIcon fontSize="small" />
+                      </InputAdornment>
+                    ),
+                    endAdornment: buscaUsuario ? (
+                      <InputAdornment position="end">
+                        <IconButton size="small" onClick={() => setBuscaUsuario("")} aria-label="Limpar busca">
+                          <ClearIcon fontSize="small" />
+                        </IconButton>
+                      </InputAdornment>
+                    ) : null,
+                  }}
+                />
+              </Box>
+
+              {/* Lista em cards no mobile */}
+              <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                {usuariosFiltrados.length === 0 ? (
+                  <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
+                    <Typography variant="body2" color="text.secondary">
+                      Nenhum usuário encontrado.
+                    </Typography>
+                  </Paper>
+                ) : (
+                  usuariosFiltrados.map((usr) => {
+                    const ehAdmin = Number(usr.isAdmin) === 1;
+                    return (
+                      <Paper key={usr.Id} variant="outlined" sx={{ p: 2 }}>
+                        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
+                          <Box>
+                            <Typography variant="subtitle2" fontWeight={700}>
+                              #{usr.Id} · {usr.Nome}
+                            </Typography>
+                            <Typography variant="body2" color="text.secondary" sx={{ wordBreak: "break-word" }}>
+                              {usr.Email}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {usr.Cargo} · Total: <strong>{usr.horas || "00:00:00"}</strong>
+                            </Typography>
+                          </Box>
+                          <Chip
+                            label={ehAdmin ? "Admin" : "Membro"}
+                            color={ehAdmin ? "secondary" : "default"}
+                            size="small"
+                          />
+                        </Box>
+                        <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="primary"
+                            startIcon={<EditOutlinedIcon fontSize="small" />}
+                            disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
+                            onClick={() => iniciarEdicaoUsuario(usr)}
+                            fullWidth
+                          >
+                            Editar
+                          </Button>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="error"
+                            startIcon={<DeleteOutlineIcon fontSize="small" />}
+                            disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
+                            onClick={() => handleExcluirUsuario(usr)}
+                            fullWidth
+                          >
+                            Excluir
+                          </Button>
+                        </Stack>
+                      </Paper>
+                    );
+                  })
+                )}
+              </Stack>
+
+              {/* Tabela no desktop */}
+              <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
                 <Table size="small">
                   <TableHead>
                     <TableRow>
@@ -773,14 +926,14 @@ function Admin() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {usuariosLista.length === 0 ? (
+                    {usuariosFiltrados.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
                           Nenhum usuário encontrado.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      usuariosLista.map((usr) => {
+                      usuariosFiltrados.map((usr) => {
                         const ehAdmin = Number(usr.isAdmin) === 1;
                         return (
                           <TableRow key={usr.Id}>
@@ -827,17 +980,18 @@ function Admin() {
 
             <Grid container spacing={3} sx={{ mb: 3 }}>
               <Grid item xs={12} md={5}>
-                <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
+                <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
                   <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
                     Resumo de Hoje
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
-                  <Typography variant="body1" sx={{ mb: 1 }}>
-                    Total de registros hoje: <strong>{registrosDia.length}</strong>
-                  </Typography>
-                  <Typography variant="body1" sx={{ mb: 2 }}>
-                    Pontos atualmente abertos: <strong>{pontosAbertos.length}</strong>
-                  </Typography>
+                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+                    <Chip label={`Registros hoje: ${registrosDia.length}`} color="primary" variant="outlined" />
+                    <Chip
+                      label={`Pontos abertos: ${pontosAbertos.length}`}
+                      color={pontosAbertos.length > 0 ? "warning" : "success"}
+                    />
+                  </Stack>
                   <FormControlLabel
                     control={
                       <Checkbox
@@ -855,7 +1009,7 @@ function Admin() {
               </Grid>
 
               <Grid item xs={12} md={7}>
-                <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
+                <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
                   <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
                     Ajuste e Reset de Horas
                   </Typography>
@@ -914,10 +1068,51 @@ function Admin() {
                           variant="contained"
                           color="secondary"
                           disabled={bloqueadoHoras}
-                          sx={{ height: "40px" }}
+                          sx={{ minHeight: 40 }}
                         >
                           {salvandoHoras ? "Salvando..." : "Aplicar"}
                         </Button>
+                      </Grid>
+                      <Grid item xs={12}>
+                        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="text"
+                            disabled={bloqueadoHoras}
+                            onClick={() => setHorasAjuste("00:30:00")}
+                          >
+                            +30 min
+                          </Button>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="text"
+                            disabled={bloqueadoHoras}
+                            onClick={() => setHorasAjuste("01:00:00")}
+                          >
+                            +1h
+                          </Button>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="text"
+                            disabled={bloqueadoHoras}
+                            onClick={() => setHorasAjuste("02:00:00")}
+                          >
+                            +2h
+                          </Button>
+                          <Button
+                            type="button"
+                            size="small"
+                            variant="text"
+                            color="inherit"
+                            disabled={bloqueadoHoras}
+                            onClick={() => setHorasAjuste("00:00:00")}
+                          >
+                            Limpar tempo
+                          </Button>
+                        </Stack>
                       </Grid>
                       <Grid item xs={12} sm={6}>
                         <Button
@@ -951,7 +1146,7 @@ function Admin() {
 
             <Grid container spacing={3} sx={{ mb: 3 }}>
               <Grid item xs={12} md={6}>
-                <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
+                <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
                   <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
                     Meta Semanal (0h a 4h)
                   </Typography>
@@ -1019,7 +1214,7 @@ function Admin() {
                       <Typography variant="subtitle2" sx={{ mb: 1 }}>
                         Semanas Configuradas
                       </Typography>
-                      <TableContainer>
+                      <TableContainer sx={{ overflowX: "auto" }}>
                         <Table size="small">
                           <TableHead>
                             <TableRow>
@@ -1047,7 +1242,7 @@ function Admin() {
               </Grid>
 
               <Grid item xs={12} md={6}>
-                <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
+                <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
                   <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
                     Períodos de Férias (Meta 0h)
                   </Typography>
@@ -1128,7 +1323,7 @@ function Admin() {
                       <Typography variant="subtitle2" sx={{ mb: 1 }}>
                         Períodos Cadastrados
                       </Typography>
-                      <TableContainer>
+                      <TableContainer sx={{ overflowX: "auto" }}>
                         <Table size="small">
                           <TableHead>
                             <TableRow>
@@ -1167,11 +1362,106 @@ function Admin() {
               </Grid>
             </Grid>
 
-            <Paper elevation={2} sx={{ p: 3 }}>
-              <Typography variant="h6" fontWeight={600} sx={{ mb: 2 }}>
-                Registros de Ponto de Hoje (Brasília)
-              </Typography>
-              <TableContainer>
+            <Paper elevation={2} sx={{ p: { xs: 2, md: 3 } }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: { xs: "column", md: "row" },
+                  justifyContent: "space-between",
+                  alignItems: { xs: "stretch", md: "center" },
+                  gap: 2,
+                  mb: 2,
+                }}
+              >
+                <Typography variant="h6" fontWeight={600}>
+                  Registros de Ponto de Hoje (Brasília)
+                </Typography>
+                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }}>
+                  <ToggleButtonGroup
+                    size="small"
+                    exclusive
+                    value={filtroStatusPonto}
+                    onChange={(_, novoValor) => {
+                      if (novoValor) setFiltroStatusPonto(novoValor);
+                    }}
+                    fullWidth
+                  >
+                    <ToggleButton value="todos">Todos</ToggleButton>
+                    <ToggleButton value="abertos">Abertos</ToggleButton>
+                    <ToggleButton value="encerrados">Encerrados</ToggleButton>
+                  </ToggleButtonGroup>
+                  <TextField
+                    size="small"
+                    placeholder="Filtrar membro ou cargo..."
+                    value={buscaPonto}
+                    onChange={(e) => setBuscaPonto(e.target.value)}
+                    sx={{ minWidth: { xs: "100%", sm: 220 } }}
+                  />
+                </Stack>
+              </Box>
+
+              {/* Cards no mobile */}
+              <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                {registrosFiltrados.length === 0 ? (
+                  <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
+                    <Typography variant="body2" color="text.secondary">
+                      Nenhum registro encontrado com o filtro atual.
+                    </Typography>
+                  </Paper>
+                ) : (
+                  registrosFiltrados.map((reg) => {
+                    const aberto = !reg.Saida;
+                    const encerradoAuto = Number(reg.aviso_ponto_aberto_enviado) === 1;
+
+                    return (
+                      <Paper key={reg.HorarioId} variant="outlined" sx={{ p: 2 }}>
+                        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
+                          <Box>
+                            <Typography variant="subtitle2" fontWeight={700}>
+                              {reg.Nome}
+                            </Typography>
+                            <Typography variant="caption" color="text.secondary" display="block">
+                              {reg.Cargo}
+                            </Typography>
+                          </Box>
+                          {aberto ? (
+                            <Chip label="Na sede" color="warning" size="small" />
+                          ) : encerradoAuto ? (
+                            <Chip label="Fechado auto (19h)" color="error" size="small" />
+                          ) : (
+                            <Chip label="Encerrado" color="success" size="small" />
+                          )}
+                        </Box>
+                        <Typography variant="body2" sx={{ mt: 1 }}>
+                          <strong>Entrada:</strong> {formatarDataHoraBrasilia(reg.Entrada)}
+                        </Typography>
+                        <Typography variant="body2">
+                          <strong>Saída:</strong> {aberto ? "Em aberto" : formatarDataHoraBrasilia(reg.Saida)}
+                        </Typography>
+                        <Typography variant="body2">
+                          <strong>Total Ranking:</strong> {reg.horas_totais || "00:00:00"}
+                        </Typography>
+                        {aberto && (
+                          <Button
+                            size="small"
+                            variant="contained"
+                            color="secondary"
+                            fullWidth
+                            sx={{ mt: 1.5 }}
+                            disabled={fechandoUsuarioId === String(reg.IdUsuario) || zerandoHoras}
+                            onClick={() => handleFecharPonto(reg.IdUsuario, contabilizarAoFechar)}
+                          >
+                            {fechandoUsuarioId === String(reg.IdUsuario) ? "Fechando..." : "Fechar Ponto"}
+                          </Button>
+                        )}
+                      </Paper>
+                    );
+                  })
+                )}
+              </Stack>
+
+              {/* Tabela no desktop */}
+              <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
                 <Table size="small">
                   <TableHead>
                     <TableRow>
@@ -1185,14 +1475,14 @@ function Admin() {
                     </TableRow>
                   </TableHead>
                   <TableBody>
-                    {registrosDia.length === 0 ? (
+                    {registrosFiltrados.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
-                          Nenhum registro de entrada encontrado hoje.
+                          Nenhum registro encontrado com o filtro atual.
                         </TableCell>
                       </TableRow>
                     ) : (
-                      registrosDia.map((reg) => {
+                      registrosFiltrados.map((reg) => {
                         const aberto = !reg.Saida;
                         const encerradoAuto = Number(reg.aviso_ponto_aberto_enviado) === 1;
 
