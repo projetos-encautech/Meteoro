@@ -22,6 +22,7 @@ const SEDE_LAT = -21.533;
 const SEDE_LNG = -42.635;
 const RAIO_PERMITIDO_METROS = 150;
 const ALERTA_PRECISAO_METROS = 80;
+const COLD_START_DELAY_MS = 3500;
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const R = 6371e3;
@@ -150,6 +151,15 @@ function Formlogin({ onPresencaRegistrada }) {
     setAlertOpen(false);
   };
 
+  const agendarAvisoColdStart = () => {
+    return setTimeout(() => {
+      mostrarAlerta(
+        "info",
+        "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
+      );
+    }, COLD_START_DELAY_MS);
+  };
+
   const trocarModo = (novoModo) => {
     setAlertOpen(false);
     setMostrarSenha(false);
@@ -198,12 +208,14 @@ function Formlogin({ onPresencaRegistrada }) {
       }
 
       setRegistrandoPresenca(true);
+      const coldStartTimer = agendarAvisoColdStart();
       try {
         const res = await axios.post(
           `${API_URL}/marcar-presenca`,
           { email: email.trim(), senha },
           { timeout: 15000 }
         );
+        clearTimeout(coldStartTimer);
         const resposta = res.data;
         if (resposta === "Informações incorretas") {
           mostrarAlerta(
@@ -224,6 +236,7 @@ function Formlogin({ onPresencaRegistrada }) {
           }
         }
       } catch (err) {
+        clearTimeout(coldStartTimer);
         console.error(err);
         const dataErr = err?.response?.data;
         if (dataErr?.primeiroLogin || dataErr?.requiresPasswordChange) {
@@ -269,6 +282,7 @@ function Formlogin({ onPresencaRegistrada }) {
           mostrarAlerta("error", "Erro ao conectar com o servidor.");
         }
       } finally {
+        clearTimeout(coldStartTimer);
         setRegistrandoPresenca(false);
       }
     } catch (error) {
@@ -288,17 +302,21 @@ function Formlogin({ onPresencaRegistrada }) {
 
     setAlertOpen(false);
     setEnviandoReset(true);
+    const coldStartTimer = agendarAvisoColdStart();
     try {
       const res = await axios.post(
         `${API_URL}/esqueci-senha`,
         { email: emailReset.trim() },
         { timeout: 15000 }
       );
+      clearTimeout(coldStartTimer);
       mostrarAlerta("success", res.data.message || "Código enviado para o seu e-mail.");
       setModo("confirmar");
     } catch (err) {
+      clearTimeout(coldStartTimer);
       mostrarAlerta("error", err.response?.data?.message || "Erro ao solicitar código.");
     } finally {
+      clearTimeout(coldStartTimer);
       setEnviandoReset(false);
     }
   }
@@ -319,6 +337,7 @@ function Formlogin({ onPresencaRegistrada }) {
 
     setAlertOpen(false);
     setEnviandoReset(true);
+    const coldStartTimer = agendarAvisoColdStart();
     try {
       const res = await axios.post(
         `${API_URL}/redefinir-senha`,
@@ -329,14 +348,17 @@ function Formlogin({ onPresencaRegistrada }) {
         },
         { timeout: 15000 }
       );
+      clearTimeout(coldStartTimer);
       mostrarAlerta("success", res.data.message || "Senha alterada com sucesso!");
       setEmail(emailReset.trim());
       setCodigoReset("");
       setNovaSenha("");
       setModo("login");
     } catch (err) {
+      clearTimeout(coldStartTimer);
       mostrarAlerta("error", err.response?.data?.message || "Erro ao redefinir senha.");
     } finally {
+      clearTimeout(coldStartTimer);
       setEnviandoReset(false);
     }
   }
