@@ -242,7 +242,7 @@ function Formlogin({ onPresencaRegistrada }) {
         if (resposta === "Informações incorretas") {
           mostrarAlerta(
             "error",
-            "As informações fornecidas estão incorretas ou este usuário já está com ponto aberto."
+            "E-mail ou senha incorretos. Verifique seus dados e tente novamente."
           );
         } else {
           const avisoPrecisaoBaixa =
@@ -286,16 +286,21 @@ function Formlogin({ onPresencaRegistrada }) {
                 "Primeiro acesso detectado: solicite ou informe o código enviado ao seu e-mail para trocar a senha."
             );
           }
+        } else if (err?.response?.status === 409) {
+          mostrarAlerta(
+            "info",
+            dataErr?.message || "Você já possui um ponto aberto no momento."
+          );
         } else if (err?.response?.status === 403) {
           mostrarAlerta(
             "warning",
-            err.response?.data?.message ||
+            dataErr?.message ||
               "Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00."
           );
         } else if (err?.response?.status === 429) {
           mostrarAlerta(
             "warning",
-            err.response?.data?.message ||
+            dataErr?.message ||
               "Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente."
           );
         } else if (err?.code === "ECONNABORTED") {
