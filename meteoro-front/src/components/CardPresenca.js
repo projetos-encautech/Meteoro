@@ -20,6 +20,7 @@ const API_URL = "https://meteoro-mxev.onrender.com";
 const SEDE_LAT = -21.533;
 const SEDE_LNG = -42.635;
 const RAIO_PERMITIDO_METROS = 150;
+const ALERTA_PRECISAO_METROS = 80;
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const R = 6371e3;
@@ -35,6 +36,50 @@ function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
   return R * c;
+}
+
+function obterMensagemErroGeolocalizacao(error) {
+  if (!error) {
+    return "Não foi possível obter sua localização. Ative o GPS e tente novamente.";
+  }
+  switch (error.code) {
+    case 1:
+      return "Permissão de localização negada. Ative o acesso à localização nas configurações do navegador/aparelho para fechar o ponto.";
+    case 2:
+      return "Sinal de localização indisponível no momento. Se estiver em área fechada, aproxime-se de janela/área aberta e tente novamente.";
+    case 3:
+      return "A leitura do GPS demorou mais que o esperado. Verifique se o GPS está ativo e tente novamente.";
+    default:
+      return `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message || "erro desconhecido"})`;
+  }
+}
+
+function obterPosicaoComFallback() {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      resolve,
+      (errAltaPrecisao) => {
+        if (errAltaPrecisao?.code === 3 || errAltaPrecisao?.code === 2) {
+          navigator.geolocation.getCurrentPosition(
+            resolve,
+            () => reject(errAltaPrecisao),
+            {
+              enableHighAccuracy: false,
+              timeout: 8000,
+              maximumAge: 15000,
+            }
+          );
+        } else {
+          reject(errAltaPrecisao);
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      }
+    );
+  });
 }
 
 const theme = createTheme({
@@ -65,7 +110,8 @@ function obterIniciais(nome) {
 function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [userData, setUserData] = useState([]);
   const [carregando, setCarregando] = useState(true);
-  const [saindoId, setSaindoId] = useState(null);
+  const [acaoId, setAcaoId] = useState(null);
+  const [etapaAcao, setEtapaAcao] = useState(""); // "gps" | "api" | ""
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
 
   const mostrarAlerta = useCallback((severity, message) => {
@@ -93,10 +139,10 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     fetchData();
   }, [fetchData, atualizacaoKey]);
 
-  function handleSair(event) {
+  async function handleSair(event) {
     event.preventDefault();
     const Id = event.currentTarget.dataset.userId;
-    if (!Id || saindoId) return;
+    if (!Id || acaoId) return;
 
     fecharAlerta();
 
@@ -105,58 +151,64 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       return;
     }
 
-    setSaindoId(String(Id));
+    setAcaoId(String(Id));
+    setEtapaAcao("gps");
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
+    try {
+      const position = await obterPosicaoComFallback();
+      const { latitude, longitude, accuracy } = position.coords;
+      const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
 
-        if (distancia <= RAIO_PERMITIDO_METROS) {
-          axios
-            .post(`${API_URL}/marcar-saida`, { Id }, { timeout: 15000 })
-            .then(async (res) => {
-              if (res.data === "Informações incorretas") {
-                await fetchData();
-                if (onSaidaRegistrada) onSaidaRegistrada();
-                mostrarAlerta("info", "Este ponto já havia sido encerrado. A lista foi sincronizada.");
-                return;
-              }
-              await fetchData();
-              if (onSaidaRegistrada) {
-                onSaidaRegistrada();
-              } else {
-                window.location.reload();
-              }
-              mostrarAlerta("success", "Saída registrada e horas atualizadas com sucesso!");
-            })
-            .catch(async (err) => {
-              console.error(err);
-              await fetchData();
-              mostrarAlerta("error", err?.response?.data?.message || "Erro ao registrar saída.");
-            })
-            .finally(() => setSaindoId(null));
-        } else {
-          setSaindoId(null);
-          mostrarAlerta(
-            "warning",
-            `É necessário estar na sede para fechar o ponto (distância atual: ${Math.round(distancia)}m).`
-          );
-        }
-      },
-      (error) => {
-        setSaindoId(null);
+      if (distancia > RAIO_PERMITIDO_METROS) {
+        const detalhePrecisao =
+          typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+            ? ` (margem estimada do GPS: ±${Math.round(accuracy)}m)`
+            : "";
         mostrarAlerta(
-          "error",
-          `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message})`
+          "warning",
+          `É necessário estar na sede para fechar o ponto (distância atual: ${Math.round(distancia)}m${detalhePrecisao}).`
         );
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
+        return;
       }
-    );
+
+      setEtapaAcao("api");
+      const res = await axios.post(`${API_URL}/marcar-saida`, { Id }, { timeout: 15000 });
+
+      if (res.data === "Informações incorretas") {
+        await fetchData();
+        if (onSaidaRegistrada) onSaidaRegistrada();
+        mostrarAlerta("info", "Este ponto já havia sido encerrado. A lista foi sincronizada.");
+        return;
+      }
+
+      await fetchData();
+      if (onSaidaRegistrada) {
+        onSaidaRegistrada();
+      } else {
+        window.location.reload();
+      }
+
+      const avisoPrecisaoBaixa =
+        typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+          ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
+          : "";
+      mostrarAlerta("success", `Saída registrada e horas atualizadas com sucesso!${avisoPrecisaoBaixa}`);
+    } catch (err) {
+      if (err && typeof err.code === "number") {
+        mostrarAlerta("error", obterMensagemErroGeolocalizacao(err));
+      } else {
+        console.error(err);
+        await fetchData();
+        const msgServidor =
+          err?.code === "ECONNABORTED"
+            ? "O servidor demorou para responder ao encerrar o ponto. Tente novamente."
+            : err?.response?.data?.message || "Erro ao registrar saída.";
+        mostrarAlerta("error", msgServidor);
+      }
+    } finally {
+      setAcaoId(null);
+      setEtapaAcao("");
+    }
   }
 
   return (
@@ -197,7 +249,13 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
             }}
           >
             {userData.map((user) => {
-              const estaSaindo = saindoId === String(user.Id);
+              const estaEmAcao = acaoId === String(user.Id);
+              const rotuloBotao = !estaEmAcao
+                ? "Sair"
+                : etapaAcao === "gps"
+                  ? "Localizando..."
+                  : "Saindo...";
+
               return (
                 <Card
                   key={user.Id}
@@ -298,12 +356,12 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
                         color="primary"
                         variant="contained"
                         size="small"
-                        disabled={estaSaindo}
+                        disabled={Boolean(acaoId)}
                         onClick={handleSair}
                         data-user-id={user.Id}
                         sx={{ fontWeight: 700, px: 2, minHeight: 34 }}
                       >
-                        {estaSaindo ? "Saindo..." : "Sair"}
+                        {rotuloBotao}
                       </Button>
                     </Box>
                   </Box>
