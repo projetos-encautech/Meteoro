@@ -216,6 +216,9 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
     if (!idAlvo || !proprioPontoAberto || encerrandoProprioPonto) return;
 
+    const membroAtivo = userData.find((m) => String(m.Id) === String(idAlvo));
+    const emailAlvo = membroAtivo?.Email ? String(membroAtivo.Email).trim().toLowerCase() : "";
+
     fecharAlerta();
 
     if (!navigator.geolocation) {
@@ -246,9 +249,13 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
 
       setEtapaAcao("api");
       agendarAvisoColdStart();
+      const payloadSaida = {
+        Id: Number(idAlvo),
+        ...(emailAlvo ? { email: emailAlvo } : {}),
+      };
       const res = await axios.post(
         `${API_URL}/marcar-saida`,
-        { Id: Number(idAlvo) },
+        payloadSaida,
         { timeout: 15000 }
       );
       limparColdStartTimer();
