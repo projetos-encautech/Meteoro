@@ -1,13 +1,14 @@
 import React, { useState, useEffect, useCallback } from "react";
-import Card from '@mui/material/Card';
-import Button from '@mui/material/Button';
-import Typography from '@mui/material/Typography';
-import Avatar from '@mui/material/Avatar';
+import Card from "@mui/material/Card";
+import Button from "@mui/material/Button";
+import Typography from "@mui/material/Typography";
+import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
 import Divider from "@mui/material/Divider";
 import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
-import { ThemeProvider, createTheme } from '@mui/material/styles';
+import CircularProgress from "@mui/material/CircularProgress";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import axios from "axios";
 
@@ -36,61 +37,36 @@ function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   return R * c;
 }
 
-const titleFontSize = "1rem";
-const subtitleFontSize = "0.75rem";
-const family = "'Open Sans', sans-serif";
-
 const theme = createTheme({
   palette: {
-    mode: 'light',
+    mode: "light",
     primary: {
-      main: '#ffa500',
+      main: "#ffa500",
     },
     secondary: {
-      main: '#db562b',
+      main: "#db562b",
     },
   },
-  props: {
-    MuiButton: { size: 'large' },
-    MuiButtonGroup: { size: 'large' },
-    MuiCheckbox: { size: 'large' },
-    MuiFab: { size: 'large' },
-    MuiFormControl: { margin: 'dense', size: 'large' },
-    MuiFormHelperText: { margin: 'dense' },
-    MuiIconButton: { size: 'large' },
-    MuiInputBase: { margin: 'dense' },
-    MuiInputLabel: { margin: 'dense' },
-    MuiRadio: { size: 'large' },
-    MuiSwitch: { size: 'large' },
-    MuiTextField: { margin: 'dense', size: 'large' },
+  components: {
+    MuiButton: { defaultProps: { size: "medium" } },
   },
   shape: {
     borderRadius: 16,
   },
 });
 
-const tutorInfoStyles = () => ({
-  title: {
-    fontFamily: family,
-    color: "#4d4b5f",
-    fontSize: titleFontSize,
-    lineHeight: 1.2,
-    fontWeight: 700,
-    marginBottom: "0.125rem",
-  },
-  subtitle: {
-    fontFamily: family,
-    color: "#696c6f",
-    fontWeight: 500,
-    fontSize: subtitleFontSize,
-    lineHeight: 1.4,
-  },
-});
+function obterIniciais(nome) {
+  if (!nome || typeof nome !== "string") return "E";
+  const partes = nome.trim().split(/\s+/);
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
+}
 
 function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [userData, setUserData] = useState([]);
+  const [carregando, setCarregando] = useState(true);
   const [saindoId, setSaindoId] = useState(null);
-  const [alerta, setAlerta] = useState({ open: false, severity: 'info', message: '' });
+  const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
 
   const mostrarAlerta = useCallback((severity, message) => {
     setAlerta({ open: true, severity, message });
@@ -101,12 +77,15 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   };
 
   const fetchData = useCallback(async () => {
+    setCarregando(true);
     try {
       const response = await axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 });
       setUserData(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
-      console.error('Erro ao buscar dados da API:', error);
-      mostrarAlerta('error', 'Não foi possível atualizar a lista de pontos abertos.');
+      console.error("Erro ao buscar dados da API:", error);
+      mostrarAlerta("error", "Não foi possível atualizar a lista de pontos abertos.");
+    } finally {
+      setCarregando(false);
     }
   }, [mostrarAlerta]);
 
@@ -122,7 +101,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     fecharAlerta();
 
     if (!navigator.geolocation) {
-      mostrarAlerta('error', 'Geolocalização não é suportada por este navegador.');
+      mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
       return;
     }
 
@@ -137,10 +116,10 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
           axios
             .post(`${API_URL}/marcar-saida`, { Id }, { timeout: 15000 })
             .then(async (res) => {
-              if (res.data === 'Informações incorretas') {
+              if (res.data === "Informações incorretas") {
                 await fetchData();
                 if (onSaidaRegistrada) onSaidaRegistrada();
-                mostrarAlerta('info', 'Este ponto já havia sido encerrado. A lista foi sincronizada.');
+                mostrarAlerta("info", "Este ponto já havia sido encerrado. A lista foi sincronizada.");
                 return;
               }
               await fetchData();
@@ -149,18 +128,18 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
               } else {
                 window.location.reload();
               }
-              mostrarAlerta('success', 'Saída registrada e horas atualizadas com sucesso!');
+              mostrarAlerta("success", "Saída registrada e horas atualizadas com sucesso!");
             })
             .catch(async (err) => {
               console.error(err);
               await fetchData();
-              mostrarAlerta('error', err?.response?.data?.message || 'Erro ao registrar saída.');
+              mostrarAlerta("error", err?.response?.data?.message || "Erro ao registrar saída.");
             })
             .finally(() => setSaindoId(null));
         } else {
           setSaindoId(null);
           mostrarAlerta(
-            'warning',
+            "warning",
             `É necessário estar na sede para fechar o ponto (distância atual: ${Math.round(distancia)}m).`
           );
         }
@@ -168,7 +147,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       (error) => {
         setSaindoId(null);
         mostrarAlerta(
-          'error',
+          "error",
           `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message})`
         );
       },
@@ -181,143 +160,160 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   }
 
   return (
-    <>
-      <Box sx={{ mt: 1.5 }}>
+    <ThemeProvider theme={theme}>
+      <Box sx={{ mt: 1.5, width: "100%" }}>
         <Collapse in={alerta.open}>
-          <Alert severity={alerta.severity} onClose={fecharAlerta}>
+          <Alert severity={alerta.severity} onClose={fecharAlerta} sx={{ mb: 1.5 }}>
             {alerta.message}
           </Alert>
         </Collapse>
-      </Box>
 
-      {userData.map((user) => (
-        <ThemeProvider theme={theme} key={user.Id}>
-          <Card
+        {carregando && userData.length === 0 ? (
+          <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
+            <CircularProgress size={28} color="primary" />
+          </Box>
+        ) : userData.length === 0 ? (
+          <Box
             sx={{
-              maxWidth: 300,
-              maxHeight: 250,
-              borderRadius: "12px",
-              marginTop: 2.0,
-              minWidth: 256,
-              minHeight: 190,
+              py: 3.5,
+              px: 2,
               textAlign: "center",
-              boxShadow:
-                "0 2px 4px -2px rgba(0,0,0,0.24), 0 4px 24px -2px rgba(0, 0, 0, 0.2)",
+              borderRadius: 2,
+              backgroundColor: "rgba(0, 0, 0, 0.02)",
             }}
           >
-            <Box
-              display="flex"
-              p={1.5}
-              maxWidth={350}
-              gap={1}
-              sx={{ alignItems: "center", marginTop: 2.0 }}
-            >
-              <Box>
-                <Avatar
-                  src={''}
-                  sx={{ borderRadius: 3, width: 48, height: 48 }}
-                >E</Avatar>
-              </Box>
-              <div sx={{ flex: "auto" }} useStyles={tutorInfoStyles}>
-                <Typography>{user.Nome}</Typography>
-                <Typography>{user.Cargo}</Typography>
-              </div>
-            </Box>
-
-            <Divider light />
-            <Box display={"flex"}>
-              <Box
-                p={1}
-                flex={"auto"}
-                sx={{
-                  position: "relative",
-                  "&:not(:last-of-type)": {
-                    "&:after": {
-                      content: '" "',
-                      display: "block",
-                      position: "absolute",
-                      height: "50%",
-                      width: "1px",
-                      backgroundColor: "rgba(0 0 0 / 0.08)",
-                      top: "50%",
-                      right: 0,
-                      transform: "translateY(-50%)",
-                    },
-                  },
-                }}
-              >
-                <Box
+            <Typography variant="body2" color="text.secondary">
+              Nenhum membro com ponto aberto no momento.
+            </Typography>
+          </Box>
+        ) : (
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 2,
+              pb: 1,
+            }}
+          >
+            {userData.map((user) => {
+              const estaSaindo = saindoId === String(user.Id);
+              return (
+                <Card
+                  key={user.Id}
                   sx={{
-                    fontSize: 10,
-                    color: "grey.500",
-                    fontWeight: 500,
-                    fontFamily:
-                      '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol"',
-                    margin: 0,
+                    width: "100%",
+                    maxWidth: { xs: "100%", sm: 340 },
+                    borderRadius: "12px",
+                    boxShadow:
+                      "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
                   }}
                 >
-                  Horas
-                </Box>
-                <Box
-                  component="p"
-                  sx={{
-                    fontSize: 14,
-                    fontWeight: "bold",
-                    marginBottom: 0.5,
-                    letterSpacing: "1px",
-                  }}
-                >
-                  <Typography gutterBottom variant="h3" component="div">
-                    <Relogio horas={user.horas} Entrada={user.Entrada} />
-                  </Typography>
-                </Box>
-              </Box>
-              <Box
-                p={1}
-                flex={"auto"}
-                sx={{
-                  position: "relative",
-                  "&:not(:last-of-type)": {
-                    "&:after": {
-                      content: '" "',
-                      display: "block",
-                      position: "absolute",
-                      height: "50%",
-                      width: "1px",
-                      backgroundColor: "rgba(0 0 0 / 0.08)",
-                      top: "50%",
-                      right: 0,
-                      transform: "translateY(-50%)",
-                    },
-                  },
-                }}
-              >
-                <Box
-                  component="p"
-                  sx={{
-                    fontSize: 20,
-                    fontWeight: "bold",
-                    marginTop: 2.0,
-                    letterSpacing: "1px",
-                  }}
-                >
-                  <Button
-                    color="primary"
-                    variant="contained"
-                    size="medium"
-                    disabled={saindoId === String(user.Id)}
-                    onClick={handleSair}
-                    data-user-id={user.Id}
+                  <Box
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1.5,
+                      p: 1.5,
+                    }}
                   >
-                    {saindoId === String(user.Id) ? "..." : "Sair"}
-                  </Button>
-                </Box>
-              </Box>
-            </Box>
-          </Card>
-        </ThemeProvider>
-      ))}
-    </>
+                    <Avatar
+                      src=""
+                      sx={{
+                        borderRadius: 2.5,
+                        width: 44,
+                        height: 44,
+                        bgcolor: "primary.main",
+                        color: "#fff",
+                        fontWeight: 700,
+                        fontSize: "0.95rem",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {obterIniciais(user.Nome)}
+                    </Avatar>
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography
+                        variant="subtitle2"
+                        fontWeight={700}
+                        color="#4d4b5f"
+                        noWrap
+                        title={user.Nome}
+                      >
+                        {user.Nome}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        color="#696c6f"
+                        display="block"
+                        noWrap
+                        title={user.Cargo}
+                      >
+                        {user.Cargo}
+                      </Typography>
+                    </Box>
+                  </Box>
+
+                  <Divider />
+
+                  <Box
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      px: 1.5,
+                      py: 1.25,
+                      gap: 1,
+                    }}
+                  >
+                    <Box sx={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
+                      >
+                        Horas em aberto
+                      </Typography>
+                      <Box
+                        sx={{
+                          fontSize: { xs: "0.95rem", sm: "1rem" },
+                          fontWeight: 700,
+                          color: "#222",
+                          mt: 0.25,
+                          "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
+                            fontSize: "inherit",
+                            fontWeight: "inherit",
+                            margin: 0,
+                          },
+                        }}
+                      >
+                        <Relogio horas={user.horas} Entrada={user.Entrada} />
+                      </Box>
+                    </Box>
+
+                    <Divider orientation="vertical" flexItem />
+
+                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", pl: 0.5 }}>
+                      <Button
+                        color="primary"
+                        variant="contained"
+                        size="small"
+                        disabled={estaSaindo}
+                        onClick={handleSair}
+                        data-user-id={user.Id}
+                        sx={{ fontWeight: 700, px: 2, minHeight: 34 }}
+                      >
+                        {estaSaindo ? "Saindo..." : "Sair"}
+                      </Button>
+                    </Box>
+                  </Box>
+                </Card>
+              );
+            })}
+          </Box>
+        )}
+      </Box>
+    </ThemeProvider>
   );
 }
 
