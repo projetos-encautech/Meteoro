@@ -17,12 +17,35 @@ import Collapse from "@mui/material/Collapse";
 import axios from "axios";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
+export const CHAVE_USUARIO_ATIVO = "meteoro_usuario_ativo";
+export const EVENTO_SESSAO_ATUALIZADA = "meteoro:sessao-atualizada";
 
 const SEDE_LAT = -21.533;
 const SEDE_LNG = -42.635;
 const RAIO_PERMITIDO_METROS = 150;
 const ALERTA_PRECISAO_METROS = 80;
 const COLD_START_DELAY_MS = 3500;
+
+export function salvarUsuarioAtivoSessao(id) {
+  try {
+    if (id !== null && id !== undefined && String(id).trim() !== "") {
+      sessionStorage.setItem(CHAVE_USUARIO_ATIVO, String(id));
+    } else {
+      sessionStorage.removeItem(CHAVE_USUARIO_ATIVO);
+    }
+  } catch {
+    // Ignora falhas de acesso ao sessionStorage em modos restritos
+  }
+  window.dispatchEvent(new Event(EVENTO_SESSAO_ATUALIZADA));
+}
+
+export function obterUsuarioAtivoSessao() {
+  try {
+    return sessionStorage.getItem(CHAVE_USUARIO_ATIVO) || null;
+  } catch {
+    return null;
+  }
+}
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const R = 6371e3;
@@ -245,6 +268,11 @@ function Formlogin({ onPresencaRegistrada }) {
             "E-mail ou senha incorretos. Verifique seus dados e tente novamente."
           );
         } else {
+          const idRegistrado = Array.isArray(resposta) ? resposta[0]?.Id : resposta?.Id;
+          if (idRegistrado !== undefined && idRegistrado !== null) {
+            salvarUsuarioAtivoSessao(idRegistrado);
+          }
+
           const avisoPrecisaoBaixa =
             typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
               ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`

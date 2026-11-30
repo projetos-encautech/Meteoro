@@ -13,6 +13,11 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import axios from "axios";
 
 import Relogio from "./Relogio";
+import {
+  obterUsuarioAtivoSessao,
+  salvarUsuarioAtivoSessao,
+  EVENTO_SESSAO_ATUALIZADA,
+} from "./Formlogin";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 
@@ -110,8 +115,9 @@ function obterIniciais(nome) {
 
 function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [userData, setUserData] = useState([]);
+  const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
   const [carregando, setCarregando] = useState(true);
-  const [acaoId, setAcaoId] = useState(null);
+  const [encerrandoProprioPonto, setEncerrandoProprioPonto] = useState(false);
   const [etapaAcao, setEtapaAcao] = useState(""); // "gps" | "api" | ""
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
 
@@ -133,6 +139,18 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       limparColdStartTimer();
     };
   }, [limparColdStartTimer]);
+
+  useEffect(() => {
+    const sincronizarSessao = () => {
+      if (!desmontadoRef.current) {
+        setUsuarioAtivoId(obterUsuarioAtivoSessao());
+      }
+    };
+    window.addEventListener(EVENTO_SESSAO_ATUALIZADA, sincronizarSessao);
+    return () => {
+      window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, sincronizarSessao);
+    };
+  }, []);
 
   const mostrarAlerta = useCallback((severity, message) => {
     if (desmontadoRef.current) return;
@@ -165,7 +183,13 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       const response = await axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 });
       limparColdStartTimer();
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
-      setUserData(Array.isArray(response.data) ? response.data : []);
+      const lista = Array.isArray(response.data) ? response.data : [];
+      setUserData(lista);
+
+      const idSessaoAtual = obterUsuarioAtivoSessao();
+      if (idSessaoAtual && !lista.some((m) => String(m.Id) === String(idSessaoAtual))) {
+        salvarUsuarioAtivoSessao(null);
+      }
     } catch (error) {
       limparColdStartTimer();
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
@@ -183,10 +207,14 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     fetchData();
   }, [fetchData, atualizacaoKey]);
 
-  async function handleSair(event) {
+  const proprioPontoAberto = Boolean(
+    usuarioAtivoId && userData.some((m) => String(m.Id) === String(usuarioAtivoId))
+  );
+
+  async function handleFecharMeuPonto(event) {
     event.preventDefault();
-    const Id = event.currentTarget.dataset.userId;
-    if (!Id || acaoId) return;
+    const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
+    if (!idAlvo || !proprioPontoAberto || encerrandoProprioPonto) return;
 
     fecharAlerta();
 
@@ -195,7 +223,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       return;
     }
 
-    setAcaoId(String(Id));
+    setEncerrandoProprioPonto(true);
     setEtapaAcao("gps");
 
     try {
@@ -218,17 +246,23 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
 
       setEtapaAcao("api");
       agendarAvisoColdStart();
-      const res = await axios.post(`${API_URL}/marcar-saida`, { Id }, { timeout: 15000 });
+      const res = await axios.post(
+        `${API_URL}/marcar-saida`,
+        { Id: Number(idAlvo) },
+        { timeout: 15000 }
+      );
       limparColdStartTimer();
       if (desmontadoRef.current) return;
 
       if (res.data === "Informações incorretas") {
+        salvarUsuarioAtivoSessao(null);
         await fetchData();
         if (onSaidaRegistrada) onSaidaRegistrada();
-        mostrarAlerta("info", "Este ponto já havia sido encerrado. A lista foi sincronizada.");
+        mostrarAlerta("info", "Seu ponto já havia sido encerrado. A lista foi sincronizada.");
         return;
       }
 
+      salvarUsuarioAtivoSessao(null);
       await fetchData();
       if (onSaidaRegistrada) {
         onSaidaRegistrada();
@@ -240,7 +274,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
           ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
           : "";
-      mostrarAlerta("success", `Saída registrada e horas atualizadas com sucesso!${avisoPrecisaoBaixa}`);
+      mostrarAlerta("success", `Seu ponto foi fechado e suas horas foram atualizadas!${avisoPrecisaoBaixa}`);
     } catch (err) {
       limparColdStartTimer();
       if (desmontadoRef.current) return;
@@ -259,11 +293,17 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     } finally {
       limparColdStartTimer();
       if (!desmontadoRef.current) {
-        setAcaoId(null);
+        setEncerrandoProprioPonto(false);
         setEtapaAcao("");
       }
     }
   }
+
+  const rotuloBotaoProprioPonto = !encerrandoProprioPonto
+    ? "Fechar meu ponto"
+    : etapaAcao === "gps"
+      ? "Localizando..."
+      : "Fechando ponto...";
 
   return (
     <ThemeProvider theme={theme}>
@@ -302,126 +342,126 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
               pb: 1,
             }}
           >
-            {userData.map((user) => {
-              const estaEmAcao = acaoId === String(user.Id);
-              const rotuloBotao = !estaEmAcao
-                ? "Sair"
-                : etapaAcao === "gps"
-                  ? "Localizando..."
-                  : "Saindo...";
-
-              return (
-                <Card
-                  key={user.Id}
+            {userData.map((user) => (
+              <Card
+                key={user.Id}
+                sx={{
+                  width: "100%",
+                  maxWidth: { xs: "100%", sm: 340 },
+                  borderRadius: "12px",
+                  boxShadow:
+                    "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
+                }}
+              >
+                <Box
                   sx={{
-                    width: "100%",
-                    maxWidth: { xs: "100%", sm: 340 },
-                    borderRadius: "12px",
-                    boxShadow:
-                      "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1.5,
+                    p: 1.5,
                   }}
                 >
-                  <Box
+                  <Avatar
+                    src=""
                     sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      gap: 1.5,
-                      p: 1.5,
+                      borderRadius: 2.5,
+                      width: 44,
+                      height: 44,
+                      bgcolor: "primary.main",
+                      color: "#fff",
+                      fontWeight: 700,
+                      fontSize: "0.95rem",
+                      flexShrink: 0,
                     }}
                   >
-                    <Avatar
-                      src=""
+                    {obterIniciais(user.Nome)}
+                  </Avatar>
+                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Typography
+                      variant="subtitle2"
+                      fontWeight={700}
+                      color="#4d4b5f"
+                      noWrap
+                      title={user.Nome}
+                    >
+                      {user.Nome}
+                    </Typography>
+                    <Typography
+                      variant="caption"
+                      color="#696c6f"
+                      display="block"
+                      noWrap
+                      title={user.Cargo}
+                    >
+                      {user.Cargo}
+                    </Typography>
+                  </Box>
+                </Box>
+
+                <Divider />
+
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    px: 1.5,
+                    py: 1.25,
+                  }}
+                >
+                  <Box sx={{ width: "100%", textAlign: "center" }}>
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
+                    >
+                      Horas em aberto
+                    </Typography>
+                    <Box
                       sx={{
-                        borderRadius: 2.5,
-                        width: 44,
-                        height: 44,
-                        bgcolor: "primary.main",
-                        color: "#fff",
+                        fontSize: { xs: "0.95rem", sm: "1rem" },
                         fontWeight: 700,
-                        fontSize: "0.95rem",
-                        flexShrink: 0,
+                        color: "#222",
+                        mt: 0.25,
+                        "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
+                          fontSize: "inherit",
+                          fontWeight: "inherit",
+                          margin: 0,
+                        },
                       }}
                     >
-                      {obterIniciais(user.Nome)}
-                    </Avatar>
-                    <Box sx={{ minWidth: 0, flex: 1 }}>
-                      <Typography
-                        variant="subtitle2"
-                        fontWeight={700}
-                        color="#4d4b5f"
-                        noWrap
-                        title={user.Nome}
-                      >
-                        {user.Nome}
-                      </Typography>
-                      <Typography
-                        variant="caption"
-                        color="#696c6f"
-                        display="block"
-                        noWrap
-                        title={user.Cargo}
-                      >
-                        {user.Cargo}
-                      </Typography>
+                      <Relogio horas={user.horas} Entrada={user.Entrada} />
                     </Box>
                   </Box>
+                </Box>
+              </Card>
+            ))}
 
-                  <Divider />
-
-                  <Box
-                    sx={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      px: 1.5,
-                      py: 1.25,
-                      gap: 1,
-                    }}
-                  >
-                    <Box sx={{ flex: 1, minWidth: 0, textAlign: "center" }}>
-                      <Typography
-                        variant="caption"
-                        color="text.secondary"
-                        sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
-                      >
-                        Horas em aberto
-                      </Typography>
-                      <Box
-                        sx={{
-                          fontSize: { xs: "0.95rem", sm: "1rem" },
-                          fontWeight: 700,
-                          color: "#222",
-                          mt: 0.25,
-                          "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
-                            fontSize: "inherit",
-                            fontWeight: "inherit",
-                            margin: 0,
-                          },
-                        }}
-                      >
-                        <Relogio horas={user.horas} Entrada={user.Entrada} />
-                      </Box>
-                    </Box>
-
-                    <Divider orientation="vertical" flexItem />
-
-                    <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", pl: 0.5 }}>
-                      <Button
-                        color="primary"
-                        variant="contained"
-                        size="small"
-                        disabled={Boolean(acaoId)}
-                        onClick={handleSair}
-                        data-user-id={user.Id}
-                        sx={{ fontWeight: 700, px: 2, minHeight: 34 }}
-                      >
-                        {rotuloBotao}
-                      </Button>
-                    </Box>
-                  </Box>
-                </Card>
-              );
-            })}
+            {proprioPontoAberto && (
+              <Box
+                sx={{
+                  width: "100%",
+                  maxWidth: { xs: "100%", sm: 340 },
+                  pt: 0.5,
+                }}
+              >
+                <Button
+                  type="button"
+                  color="primary"
+                  variant="contained"
+                  fullWidth
+                  disabled={encerrandoProprioPonto}
+                  onClick={handleFecharMeuPonto}
+                  sx={{
+                    fontWeight: 700,
+                    py: 1.25,
+                    boxShadow: "0 4px 12px rgba(255, 165, 0, 0.35)",
+                  }}
+                >
+                  {rotuloBotaoProprioPonto}
+                </Button>
+              </Box>
+            )}
           </Box>
         )}
       </Box>
