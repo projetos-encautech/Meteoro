@@ -22,7 +22,10 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
   const [userData, setUserData] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [alerta, setAlerta] = useState({ open: false, severity: "error", message: "" });
+
   const coldStartTimerRef = useRef(null);
+  const desmontadoRef = useRef(false);
+  const requisicaoSeqRef = useRef(0);
 
   const limparColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current) {
@@ -32,12 +35,15 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
   }, []);
 
   useEffect(() => {
+    desmontadoRef.current = false;
     return () => {
+      desmontadoRef.current = true;
       limparColdStartTimer();
     };
   }, [limparColdStartTimer]);
 
   const mostrarAlerta = useCallback((severity, message) => {
+    if (desmontadoRef.current) return;
     setAlerta({ open: true, severity, message });
   }, []);
 
@@ -48,23 +54,30 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
   const agendarAvisoColdStart = useCallback(() => {
     limparColdStartTimer();
     coldStartTimerRef.current = setTimeout(() => {
-      mostrarAlerta(
-        "info",
-        "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
-      );
+      if (!desmontadoRef.current) {
+        mostrarAlerta(
+          "info",
+          "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
+        );
+      }
     }, COLD_START_DELAY_MS);
   }, [limparColdStartTimer, mostrarAlerta]);
 
   const fetchData = useCallback(async () => {
-    setCarregando(true);
+    const seqAtual = ++requisicaoSeqRef.current;
+    if (!desmontadoRef.current) {
+      setCarregando(true);
+    }
     agendarAvisoColdStart();
     try {
       const response = await axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 });
       limparColdStartTimer();
+      if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
       setUserData(Array.isArray(response.data) ? response.data : []);
       setAlerta((prev) => (prev.severity === "info" ? { ...prev, open: false } : prev));
     } catch (error) {
       limparColdStartTimer();
+      if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
       console.error("Erro ao buscar dados da API:", error);
       const mensagem =
         error?.code === "ECONNABORTED"
@@ -73,7 +86,9 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
       mostrarAlerta("error", mensagem);
     } finally {
       limparColdStartTimer();
-      setCarregando(false);
+      if (!desmontadoRef.current && seqAtual === requisicaoSeqRef.current) {
+        setCarregando(false);
+      }
     }
   }, [agendarAvisoColdStart, limparColdStartTimer, mostrarAlerta]);
 
