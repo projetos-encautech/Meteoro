@@ -21,6 +21,7 @@ const API_URL = "https://meteoro-mxev.onrender.com";
 const SEDE_LAT = -21.533;
 const SEDE_LNG = -42.635;
 const RAIO_PERMITIDO_METROS = 150;
+const ALERTA_PRECISAO_METROS = 80;
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const R = 6371e3;
@@ -36,6 +37,50 @@ function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
   return R * c;
+}
+
+function obterMensagemErroGeolocalizacao(error) {
+  if (!error) {
+    return "Não foi possível obter sua localização. Ative o GPS e tente novamente.";
+  }
+  switch (error.code) {
+    case 1:
+      return "Permissão de localização negada. Ative o acesso à localização nas configurações do navegador/aparelho para abrir o ponto.";
+    case 2:
+      return "Sinal de localização indisponível no momento. Se estiver em área fechada, aproxime-se de janela/área aberta e tente novamente.";
+    case 3:
+      return "A leitura do GPS demorou mais que o esperado. Verifique se o GPS está ativo e tente novamente.";
+    default:
+      return `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message || "erro desconhecido"})`;
+  }
+}
+
+function obterPosicaoComFallback() {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      resolve,
+      (errAltaPrecisao) => {
+        if (errAltaPrecisao?.code === 3 || errAltaPrecisao?.code === 2) {
+          navigator.geolocation.getCurrentPosition(
+            resolve,
+            () => reject(errAltaPrecisao),
+            {
+              enableHighAccuracy: false,
+              timeout: 8000,
+              maximumAge: 15000,
+            }
+          );
+        } else {
+          reject(errAltaPrecisao);
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      }
+    );
+  });
 }
 
 const theme = createTheme({
@@ -117,7 +162,7 @@ function Formlogin({ onPresencaRegistrada }) {
     setModo(novoModo);
   };
 
-  function handelEntrar(event) {
+  async function handelEntrar(event) {
     event.preventDefault();
     if (ocupadoLogin) return;
 
@@ -134,98 +179,102 @@ function Formlogin({ onPresencaRegistrada }) {
     setVerificandoLocal(true);
     setAlertOpen(false);
 
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const { latitude, longitude } = position.coords;
-        const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
-        setVerificandoLocal(false);
+    try {
+      const position = await obterPosicaoComFallback();
+      const { latitude, longitude, accuracy } = position.coords;
+      const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
+      setVerificandoLocal(false);
 
-        if (distancia <= RAIO_PERMITIDO_METROS) {
-          setRegistrandoPresenca(true);
-          axios
-            .post(`${API_URL}/marcar-presenca`, { email: email.trim(), senha }, { timeout: 15000 })
-            .then((res) => {
-              const resposta = res.data;
-              if (resposta === "Informações incorretas") {
-                mostrarAlerta(
-                  "error",
-                  "As informações fornecidas estão incorretas ou este usuário já está com ponto aberto."
-                );
-              } else {
-                mostrarAlerta("success", "Presença registrada com sucesso!");
-                setSenha("");
-                if (onPresencaRegistrada) {
-                  onPresencaRegistrada();
-                } else {
-                  window.location.reload();
-                }
-              }
-            })
-            .catch((err) => {
-              console.error(err);
-              const dataErr = err?.response?.data;
-              if (dataErr?.primeiroLogin || dataErr?.requiresPasswordChange) {
-                const emailDestino = email.trim();
-                setEmailReset(emailDestino);
-                setCodigoReset("");
-                setNovaSenha("");
-                setModo("confirmar");
-                axios
-                  .post(`${API_URL}/esqueci-senha`, { email: emailDestino }, { timeout: 15000 })
-                  .then((codRes) => {
-                    mostrarAlerta(
-                      "info",
-                      dataErr.message ||
-                        codRes.data?.message ||
-                        "Primeiro acesso detectado: enviamos um código de 6 dígitos para o seu e-mail para cadastrar sua nova senha."
-                    );
-                  })
-                  .catch(() => {
-                    mostrarAlerta(
-                      "warning",
-                      dataErr.message ||
-                        "Primeiro acesso detectado: solicite ou informe o código enviado ao seu e-mail para trocar a senha."
-                    );
-                  });
-              } else if (err?.response?.status === 403) {
-                mostrarAlerta(
-                  "warning",
-                  err.response?.data?.message ||
-                    "Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00."
-                );
-              } else if (err?.response?.status === 429) {
-                mostrarAlerta(
-                  "warning",
-                  err.response?.data?.message ||
-                    "Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente."
-                );
-              } else if (err?.code === "ECONNABORTED") {
-                mostrarAlerta("error", "O servidor demorou para responder. Tente novamente.");
-              } else {
-                mostrarAlerta("error", "Erro ao conectar com o servidor.");
-              }
-            })
-            .finally(() => setRegistrandoPresenca(false));
+      if (distancia > RAIO_PERMITIDO_METROS) {
+        const detalhePrecisao =
+          typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+            ? ` (margem estimada do GPS: ±${Math.round(accuracy)}m)`
+            : "";
+        mostrarAlerta(
+          "warning",
+          `É necessário estar na sede para abrir o ponto (distância atual: ${Math.round(distancia)}m${detalhePrecisao}).`
+        );
+        return;
+      }
+
+      setRegistrandoPresenca(true);
+      try {
+        const res = await axios.post(
+          `${API_URL}/marcar-presenca`,
+          { email: email.trim(), senha },
+          { timeout: 15000 }
+        );
+        const resposta = res.data;
+        if (resposta === "Informações incorretas") {
+          mostrarAlerta(
+            "error",
+            "As informações fornecidas estão incorretas ou este usuário já está com ponto aberto."
+          );
         } else {
+          const avisoPrecisaoBaixa =
+            typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+              ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
+              : "";
+          mostrarAlerta("success", `Presença registrada com sucesso!${avisoPrecisaoBaixa}`);
+          setSenha("");
+          if (onPresencaRegistrada) {
+            onPresencaRegistrada();
+          } else {
+            window.location.reload();
+          }
+        }
+      } catch (err) {
+        console.error(err);
+        const dataErr = err?.response?.data;
+        if (dataErr?.primeiroLogin || dataErr?.requiresPasswordChange) {
+          const emailDestino = email.trim();
+          setEmailReset(emailDestino);
+          setCodigoReset("");
+          setNovaSenha("");
+          setModo("confirmar");
+          try {
+            const codRes = await axios.post(
+              `${API_URL}/esqueci-senha`,
+              { email: emailDestino },
+              { timeout: 15000 }
+            );
+            mostrarAlerta(
+              "info",
+              dataErr.message ||
+                codRes.data?.message ||
+                "Primeiro acesso detectado: enviamos um código de 6 dígitos para o seu e-mail para cadastrar sua nova senha."
+            );
+          } catch {
+            mostrarAlerta(
+              "warning",
+              dataErr.message ||
+                "Primeiro acesso detectado: solicite ou informe o código enviado ao seu e-mail para trocar a senha."
+            );
+          }
+        } else if (err?.response?.status === 403) {
           mostrarAlerta(
             "warning",
-            `É necessário estar na sede para abrir o ponto (distância atual: ${Math.round(distancia)}m).`
+            err.response?.data?.message ||
+              "Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00."
           );
+        } else if (err?.response?.status === 429) {
+          mostrarAlerta(
+            "warning",
+            err.response?.data?.message ||
+              "Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente."
+          );
+        } else if (err?.code === "ECONNABORTED") {
+          mostrarAlerta("error", "O servidor demorou para responder. Tente novamente.");
+        } else {
+          mostrarAlerta("error", "Erro ao conectar com o servidor.");
         }
-      },
-      (error) => {
-        setVerificandoLocal(false);
-        mostrarAlerta(
-          "error",
-          `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message})`
-        );
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
+      } finally {
+        setRegistrandoPresenca(false);
       }
-    );
+    } catch (error) {
+      setVerificandoLocal(false);
+      mostrarAlerta("error", obterMensagemErroGeolocalizacao(error));
+    }
   }
 
   async function handleSolicitarCodigo(event) {
