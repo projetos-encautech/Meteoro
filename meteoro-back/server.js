@@ -225,6 +225,12 @@ function autenticarAdmin(adminEmail, adminSenha, callback) {
     });
 }
 
+function registrarAuditoriaAdmin(admin, acao, detalhes = '') {
+    const emailAdmin = admin?.Email || 'desconhecido';
+    const info = detalhes ? ` | ${detalhes}` : '';
+    console.log(`[AUDITORIA ADMIN] admin=${emailAdmin} | acao=${acao}${info}`);
+}
+
 async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
     if (!BREVO_API_KEY) {
         throw new Error('BREVO_API_KEY não configurada no ambiente.');
@@ -1219,6 +1225,7 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
                     if (upUserErr) {
                         return res.status(500).json({ message: 'Erro ao liberar status do membro.' });
                     }
+                    registrarAuditoriaAdmin(admin, 'FECHAR_PONTO_SEM_ABERTO', `usuarioId=${usuarioId}`);
                     return res.json({ message: 'Nenhum horário aberto encontrado; status esta_na_sede ajustado para 0.' });
                 });
                 return;
@@ -1258,6 +1265,11 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
                         if (upUErr) {
                             return res.status(500).json({ message: 'Erro ao atualizar usuário.' });
                         }
+                        registrarAuditoriaAdmin(
+                            admin,
+                            'FECHAR_PONTO',
+                            `usuarioId=${usuarioId}, contabilizarHoras=${Boolean(contabilizarHoras)}, acrescimo=${acrescimoFormatado}`
+                        );
                         return res.json({
                             message: contabilizarHoras
                                 ? `Ponto encerrado e +${acrescimoFormatado} contabilizados.`
@@ -1301,6 +1313,7 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
             if (!result || result.affectedRows === 0) {
                 return res.status(404).json({ message: 'Membro não encontrado.' });
             }
+            registrarAuditoriaAdmin(admin, 'AJUSTAR_HORAS', `usuarioId=${usuarioId}, modo=${modo}, horas=${valorLimpo}`);
             return res.json({
                 message:
                     modo === 'somar'
@@ -1349,6 +1362,11 @@ app.post('/admin/zerar-horas', authLimiter, (req, res) => {
                 }
 
                 const removidos = delRes?.affectedRows || 0;
+                registrarAuditoriaAdmin(
+                    admin,
+                    'ZERAR_HORAS',
+                    `alvo=${idLimpo ? `usuarioId=${idLimpo}` : 'TODOS'}, removidos15d=${removidos}`
+                );
                 return res.json({
                     message: idLimpo
                         ? `Horas do membro zeradas e ${removidos} registro(s) com mais de 15 dias removido(s) no banco.`
@@ -1387,6 +1405,7 @@ app.post('/admin/configurar-semana', authLimiter, (req, res) => {
                 console.error('Erro ao configurar meta semanal:', err);
                 return res.status(500).json({ message: 'Erro ao salvar configuração da semana.' });
             }
+            registrarAuditoriaAdmin(admin, 'CONFIGURAR_SEMANA', `semanaInicio=${semanaInicio}, metaHoras=${metaNumero}`);
             return res.json({
                 message: `Meta da semana (${semanaInicio}) definida para ${metaNumero}h.`,
             });
@@ -1420,6 +1439,11 @@ app.post('/admin/ferias', authLimiter, (req, res) => {
                     console.error('Erro ao cadastrar período de férias:', err);
                     return res.status(500).json({ message: 'Erro ao cadastrar período de férias.' });
                 }
+                registrarAuditoriaAdmin(
+                    admin,
+                    'CADASTRAR_FERIAS',
+                    `alvo=${idUsuarioLimpo ? `usuarioId=${idUsuarioLimpo}` : 'COLETIVO'}, periodo=${dataInicio}..${dataFim}`
+                );
                 return res.json({
                     message: idUsuarioLimpo
                         ? `Férias individuais cadastradas de ${dataInicio} até ${dataFim}.`
@@ -1471,6 +1495,7 @@ app.post('/admin/remover-ferias', authLimiter, (req, res) => {
 
         db.query('DELETE FROM PeriodosFerias WHERE Id = ?', [Number(feriasId)], (err) => {
             if (err) return res.status(500).json({ message: 'Erro ao remover período de férias.' });
+            registrarAuditoriaAdmin(admin, 'REMOVER_FERIAS', `feriasId=${Number(feriasId)}`);
             return res.json({ message: 'Período de férias removido com sucesso.' });
         });
     });
