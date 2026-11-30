@@ -53,6 +53,7 @@ const authLimiter = rateLimit({
 });
 
 const PORT = process.env.PORT || 8081;
+const TEMPO_MINIMO_PONTO_SEGUNDOS = 30 * 60;
 
 const BREVO_API_KEY = process.env.BREVO_API_KEY;
 const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
@@ -179,12 +180,17 @@ function validarFormatoHoraHHMMSS(valor) {
     return `${h}:${match[2]}:${match[3]}`;
 }
 
-function calcularDiferencaHHMMSS(inicio, fim, maxHoras = 12) {
+function calcularDiferencaSegundos(inicio, fim, maxHoras = 12) {
     const tInicio = new Date(inicio).getTime();
     const tFim = new Date(fim).getTime();
-    if (Number.isNaN(tInicio) || Number.isNaN(tFim)) return '00:00:00';
-    const maxMillis = maxHoras * 60 * 60 * 1000;
-    const diffSegundos = Math.floor(Math.min(Math.max(tFim - tInicio, 0), maxMillis) / 1000);
+    if (Number.isNaN(tInicio) || Number.isNaN(tFim)) return 0;
+    const maxSegundos = maxHoras * 60 * 60;
+    const diffSegundos = Math.floor((tFim - tInicio) / 1000);
+    return Math.min(Math.max(diffSegundos, 0), maxSegundos);
+}
+
+function calcularDiferencaHHMMSS(inicio, fim, maxHoras = 12) {
+    const diffSegundos = calcularDiferencaSegundos(inicio, fim, maxHoras);
     return formatarSegundosParaHHMMSS(diffSegundos);
 }
 
@@ -1237,74 +1243,121 @@ app.post('/marcar-presenca', authLimiter, async (req, res) => {
     }
 });
 
-app.post('/marcar-saida', (req, res) => {
+app.post('/marcar-saida', async (req, res) => {
     const idLimpo = parseIdPositivo(req.body?.Id);
+    const temCampoEmail = Object.prototype.hasOwnProperty.call(req.body || {}, 'email');
+    const emailInformado = normalizarEmail(req.body?.email);
+    const descartarHoras = Boolean(req.body?.descartarHoras);
+
     if (!idLimpo) {
         return res.json('Informações incorretas');
     }
 
-    limparPontosExpirados(() => {
-        db.query('SELECT Id, esta_na_sede FROM Usuario WHERE Id = ? LIMIT 1', [idLimpo], async (err, data) => {
-            if (err) {
-                console.error('Erro ao consultar usuário para marcar saída:', err);
-                return res.status(500).json({ message: 'Erro interno ao consultar usuário.' });
+    if (temCampoEmail && !emailInformado) {
+        return res.json('Informações incorretas');
+    }
+
+    await new Promise((resolve) => limparPontosExpirados(resolve));
+
+    try {
+        const outcome = await executarEmTransacao(async (queryTx) => {
+            const data = await queryTx(
+                'SELECT Id, Email, esta_na_sede FROM Usuario WHERE Id = ? LIMIT 1 FOR UPDATE',
+                [idLimpo]
+            );
+
+            if (!data || data.length === 0) {
+                return { status: 'invalido' };
             }
-            if (!data || data.length === 0 || Number(data[0].esta_na_sede) === 0) {
-                return res.json('Informações incorretas');
+
+            const usuario = data[0];
+
+            if (temCampoEmail && normalizarEmail(usuario.Email) !== emailInformado) {
+                return { status: 'invalido' };
             }
 
-            try {
-                const outcome = await executarEmTransacao(async (queryTx) => {
-                    const horarios = await queryTx(
-                        'SELECT Id, Entrada FROM Horarios WHERE Saida IS NULL AND IdUsuario = ? ORDER BY Id DESC LIMIT 1 FOR UPDATE',
-                        [idLimpo]
-                    );
-
-                    if (!horarios || horarios.length === 0) {
-                        await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idLimpo]);
-                        return { status: 'sem_aberto' };
-                    }
-
-                    const horarioAberto = horarios[0];
-                    const upSaida = await queryTx(
-                        'UPDATE Horarios SET Saida = NOW() WHERE Id = ? AND Saida IS NULL',
-                        [horarioAberto.Id]
-                    );
-
-                    if (!upSaida || upSaida.affectedRows === 0) {
-                        return { status: 'ja_fechado' };
-                    }
-
-                    const rowsSaida = await queryTx('SELECT Saida FROM Horarios WHERE Id = ? LIMIT 1', [horarioAberto.Id]);
-                    const horaFormatada = calcularDiferencaHHMMSS(
-                        horarioAberto.Entrada,
-                        rowsSaida?.[0]?.Saida || new Date(),
-                        12
-                    );
-
-                    await queryTx(
-                        'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?',
-                        [horaFormatada, idLimpo]
-                    );
-
-                    return { status: 'ok' };
-                });
-
-                if (outcome.status === 'sem_aberto') {
-                    return res.status(400).json({ message: 'Registro de entrada em aberto não encontrado' });
-                }
-                if (outcome.status === 'ja_fechado') {
-                    return res.json('Informações incorretas');
-                }
-
-                verificarENotificarMetasSemanais();
-                return res.json('Saida marcada com sucesso');
-            } catch (txErr) {
-                console.error('Erro na transação ao marcar saída:', txErr);
-                return res.status(500).json({ message: 'Erro interno ao registrar saída.' });
+            if (Number(usuario.esta_na_sede) === 0) {
+                return { status: 'invalido' };
             }
+
+            const horarios = await queryTx(
+                'SELECT Id, Entrada FROM Horarios WHERE Saida IS NULL AND IdUsuario = ? ORDER BY Id DESC LIMIT 1 FOR UPDATE',
+                [idLimpo]
+            );
+
+            if (!horarios || horarios.length === 0) {
+                await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idLimpo]);
+                return { status: 'sem_aberto' };
+            }
+
+            const horarioAberto = horarios[0];
+            const agora = new Date();
+            const segundosDecorridos = calcularDiferencaSegundos(horarioAberto.Entrada, agora, 12);
+
+            if (segundosDecorridos < TEMPO_MINIMO_PONTO_SEGUNDOS && !descartarHoras) {
+                return {
+                    status: 'abaixo_minimo',
+                    segundosDecorridos,
+                    segundosRestantes: TEMPO_MINIMO_PONTO_SEGUNDOS - segundosDecorridos,
+                };
+            }
+
+            const upSaida = await queryTx(
+                'UPDATE Horarios SET Saida = NOW() WHERE Id = ? AND Saida IS NULL',
+                [horarioAberto.Id]
+            );
+
+            if (!upSaida || upSaida.affectedRows === 0) {
+                return { status: 'ja_fechado' };
+            }
+
+            const rowsSaida = await queryTx('SELECT Saida FROM Horarios WHERE Id = ? LIMIT 1', [horarioAberto.Id]);
+            const segundosFinais = calcularDiferencaSegundos(
+                horarioAberto.Entrada,
+                rowsSaida?.[0]?.Saida || agora,
+                12
+            );
+
+            if (segundosFinais < TEMPO_MINIMO_PONTO_SEGUNDOS || descartarHoras) {
+                await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idLimpo]);
+                return { status: 'ok_sem_horas' };
+            }
+
+            const horaFormatada = formatarSegundosParaHHMMSS(segundosFinais);
+            await queryTx(
+                'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?',
+                [horaFormatada, idLimpo]
+            );
+
+            return { status: 'ok_com_horas', horaFormatada };
         });
-    });
+
+        if (outcome.status === 'sem_aberto') {
+            return res.status(400).json({ message: 'Registro de entrada em aberto não encontrado' });
+        }
+        if (outcome.status === 'invalido' || outcome.status === 'ja_fechado') {
+            return res.json('Informações incorretas');
+        }
+        if (outcome.status === 'abaixo_minimo') {
+            const decorridoFormatado = formatarSegundosParaHHMMSS(outcome.segundosDecorridos);
+            const restanteFormatado = formatarSegundosParaHHMMSS(outcome.segundosRestantes);
+            return res.status(409).json({
+                requerConfirmacaoMinimo30Min: true,
+                tempoDecorrido: decorridoFormatado,
+                tempoRestante: restanteFormatado,
+                message: `O ponto está aberto há ${decorridoFormatado} (mínimo de 00:30:00 para contabilizar horas). Deseja fechar sem contabilizar ou continuar com o ponto aberto?`,
+            });
+        }
+
+        if (outcome.status === 'ok_com_horas') {
+            verificarENotificarMetasSemanais();
+        }
+
+        return res.json('Saida marcada com sucesso');
+    } catch (txErr) {
+        console.error('Erro na transação ao marcar saída:', txErr);
+        return res.status(500).json({ message: 'Erro interno ao registrar saída.' });
+    }
 });
 
 app.get('/membros-presentes', (req, res) => {
