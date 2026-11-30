@@ -167,6 +167,18 @@ function Admin() {
     setPrimeiroLoginForm(true);
   };
 
+  const handleSairAdmin = () => {
+    setAutenticado(false);
+    setAdminSenha("");
+    setRegistrosDia([]);
+    setMembros([]);
+    setUsuariosLista([]);
+    setSemanasConfiguradas([]);
+    setPeriodosFerias([]);
+    limparFormularioUsuario();
+    fecharAlerta();
+  };
+
   const iniciarEdicaoUsuario = (usr) => {
     setEditandoUsuarioId(usr.Id);
     setNomeUsuarioForm(usr.Nome || "");
@@ -545,9 +557,33 @@ function Admin() {
               Usuários, auditoria diária, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
             </Typography>
           </Box>
-          <Button variant="outlined" color="secondary" href="/presenca">
-            Voltar para Presença
-          </Button>
+          <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap" }}>
+            {autenticado && (
+              <>
+                <Button
+                  type="button"
+                  variant="contained"
+                  color="primary"
+                  disabled={bloqueadoPainel}
+                  onClick={() => carregarDadosAdmin()}
+                >
+                  {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outlined"
+                  color="inherit"
+                  disabled={bloqueadoPainel}
+                  onClick={handleSairAdmin}
+                >
+                  Sair
+                </Button>
+              </>
+            )}
+            <Button variant="outlined" color="secondary" href="/presenca">
+              Voltar para Presença
+            </Button>
+          </Box>
         </Box>
 
         <Box sx={{ mb: 2 }}>
@@ -558,49 +594,51 @@ function Admin() {
           </Collapse>
         </Box>
 
-        <Paper elevation={2} sx={{ p: 3, mb: 3 }}>
-          <Typography variant="h6" fontWeight={600} sx={{ mb: 2 }}>
-            Autenticação Administrativa
-          </Typography>
-          <Box component="form" onSubmit={carregarDadosAdmin}>
-            <Grid container spacing={2} alignItems="center">
-              <Grid item xs={12} md={5}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  type="email"
-                  label="E-mail do Administrador"
-                  placeholder="seu.email@encautech.com"
-                  value={adminEmail}
-                  disabled={bloqueadoPainel}
-                  onChange={(e) => setAdminEmail(e.target.value)}
-                />
+        {!autenticado && (
+          <Paper elevation={2} sx={{ p: 3, mb: 3 }}>
+            <Typography variant="h6" fontWeight={600} sx={{ mb: 2 }}>
+              Autenticação Administrativa
+            </Typography>
+            <Box component="form" onSubmit={carregarDadosAdmin}>
+              <Grid container spacing={2} alignItems="center">
+                <Grid item xs={12} md={5}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    type="email"
+                    label="E-mail do Administrador"
+                    placeholder="seu.email@encautech.com"
+                    value={adminEmail}
+                    disabled={bloqueadoPainel}
+                    onChange={(e) => setAdminEmail(e.target.value)}
+                  />
+                </Grid>
+                <Grid item xs={12} md={4}>
+                  <TextField
+                    fullWidth
+                    size="small"
+                    type="password"
+                    label="Senha do Administrador"
+                    value={adminSenha}
+                    disabled={bloqueadoPainel}
+                    onChange={(e) => setAdminSenha(e.target.value)}
+                  />
+                </Grid>
+                <Grid item xs={12} md={3}>
+                  <Button
+                    type="submit"
+                    fullWidth
+                    variant="contained"
+                    color="primary"
+                    disabled={bloqueadoPainel}
+                  >
+                    {carregandoResumo ? "Carregando..." : "Acessar Painel"}
+                  </Button>
+                </Grid>
               </Grid>
-              <Grid item xs={12} md={4}>
-                <TextField
-                  fullWidth
-                  size="small"
-                  type="password"
-                  label="Senha do Administrador"
-                  value={adminSenha}
-                  disabled={bloqueadoPainel}
-                  onChange={(e) => setAdminSenha(e.target.value)}
-                />
-              </Grid>
-              <Grid item xs={12} md={3}>
-                <Button
-                  type="submit"
-                  fullWidth
-                  variant="contained"
-                  color="primary"
-                  disabled={bloqueadoPainel}
-                >
-                  {carregandoResumo ? "Carregando..." : autenticado ? "Atualizar Painel" : "Acessar Painel"}
-                </Button>
-              </Grid>
-            </Grid>
-          </Box>
-        </Paper>
+            </Box>
+          </Paper>
+        )}
 
         {autenticado && (
           <>
