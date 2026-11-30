@@ -21,6 +21,7 @@ import Divider from "@mui/material/Divider";
 import Grid from "@mui/material/Grid";
 import IconButton from "@mui/material/IconButton";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
+import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import axios from "axios";
@@ -109,6 +110,7 @@ function Admin() {
 
   const [registrosDia, setRegistrosDia] = useState([]);
   const [membros, setMembros] = useState([]);
+  const [usuariosLista, setUsuariosLista] = useState([]);
   const [semanasConfiguradas, setSemanasConfiguradas] = useState([]);
   const [periodosFerias, setPeriodosFerias] = useState([]);
 
@@ -134,6 +136,17 @@ function Admin() {
   const [salvandoFerias, setSalvandoFerias] = useState(false);
   const [removendoFeriasId, setRemovendoFeriasId] = useState(null);
 
+  // Estados de gerenciamento de usuários
+  const [editandoUsuarioId, setEditandoUsuarioId] = useState(null);
+  const [nomeUsuarioForm, setNomeUsuarioForm] = useState("");
+  const [emailUsuarioForm, setEmailUsuarioForm] = useState("");
+  const [cargoUsuarioForm, setCargoUsuarioForm] = useState("");
+  const [senhaUsuarioForm, setSenhaUsuarioForm] = useState("");
+  const [isAdminForm, setIsAdminForm] = useState(false);
+  const [primeiroLoginForm, setPrimeiroLoginForm] = useState(true);
+  const [salvandoUsuario, setSalvandoUsuario] = useState(false);
+  const [excluindoUsuarioId, setExcluindoUsuarioId] = useState(null);
+
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
 
   const mostrarAlerta = useCallback((severity, message) => {
@@ -142,6 +155,26 @@ function Admin() {
 
   const fecharAlerta = () => {
     setAlerta((prev) => ({ ...prev, open: false }));
+  };
+
+  const limparFormularioUsuario = () => {
+    setEditandoUsuarioId(null);
+    setNomeUsuarioForm("");
+    setEmailUsuarioForm("");
+    setCargoUsuarioForm("");
+    setSenhaUsuarioForm("");
+    setIsAdminForm(false);
+    setPrimeiroLoginForm(true);
+  };
+
+  const iniciarEdicaoUsuario = (usr) => {
+    setEditandoUsuarioId(usr.Id);
+    setNomeUsuarioForm(usr.Nome || "");
+    setEmailUsuarioForm(usr.Email || "");
+    setCargoUsuarioForm(usr.Cargo || "");
+    setSenhaUsuarioForm("");
+    setIsAdminForm(Number(usr.isAdmin) === 1);
+    setPrimeiroLoginForm(Number(usr.primeiro_login) === 1);
   };
 
   const carregarDadosAdmin = useCallback(
@@ -163,10 +196,11 @@ function Admin() {
           adminSenha,
         };
 
-        const [resResumo, resMembros, resConfigs] = await Promise.all([
+        const [resResumo, resMembros, resConfigs, resUsuarios] = await Promise.all([
           axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
           axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
           axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
+          axios.post(`${API_URL}/admin/usuarios/listar`, payloadAdmin, { timeout: 15000 }),
         ]);
 
         setRegistrosDia(Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : []);
@@ -174,6 +208,7 @@ function Admin() {
         setMembros(listaMembros);
         setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
         setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
+        setUsuariosLista(Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : []);
         setAutenticado(true);
 
         if (!usuarioSelecionadoId && listaMembros.length > 0) {
@@ -196,6 +231,87 @@ function Admin() {
     },
     [adminEmail, adminSenha, mostrarAlerta, usuarioSelecionadoId, zerandoHoras]
   );
+
+  const handleSalvarUsuario = async (e) => {
+    e.preventDefault();
+    if (salvandoUsuario || zerandoHoras) return;
+
+    if (!nomeUsuarioForm.trim() || !emailUsuarioForm.trim() || !cargoUsuarioForm.trim()) {
+      mostrarAlerta("warning", "Preencha Nome, E-mail e Cargo do usuário.");
+      return;
+    }
+
+    if (senhaUsuarioForm.trim() && senhaUsuarioForm.trim().length < 6) {
+      mostrarAlerta("warning", "A senha deve ter pelo menos 6 caracteres.");
+      return;
+    }
+
+    setSalvandoUsuario(true);
+    fecharAlerta();
+
+    try {
+      const endpoint = editandoUsuarioId ? "/admin/usuarios/editar" : "/admin/usuarios/criar";
+      const payload = {
+        adminEmail: adminEmail.trim(),
+        adminSenha,
+        ...(editandoUsuarioId ? { usuarioId: Number(editandoUsuarioId) } : {}),
+        nome: nomeUsuarioForm.trim(),
+        email: emailUsuarioForm.trim(),
+        cargo: cargoUsuarioForm.trim(),
+        ...(senhaUsuarioForm.trim() ? { senha: senhaUsuarioForm.trim() } : {}),
+        isAdmin: isAdminForm ? 1 : 0,
+        primeiroLogin: primeiroLoginForm ? 1 : 0,
+      };
+
+      const res = await axios.post(`${API_URL}${endpoint}`, payload, { timeout: 15000 });
+      mostrarAlerta("success", res.data?.message || "Usuário salvo com sucesso.");
+      limparFormularioUsuario();
+      await carregarDadosAdmin();
+    } catch (err) {
+      console.error("Erro ao salvar usuário:", err);
+      mostrarAlerta("error", err.response?.data?.message || "Erro ao salvar usuário.");
+    } finally {
+      setSalvandoUsuario(false);
+    }
+  };
+
+  const handleExcluirUsuario = async (usr) => {
+    if (!usr?.Id || excluindoUsuarioId || zerandoHoras) return;
+
+    const confirmado = window.confirm(
+      `Tem certeza que deseja excluir o usuário "${usr.Nome}" (${usr.Email})? Isso também removerá os registros de ponto e férias individuais vinculados a ele.`
+    );
+    if (!confirmado) return;
+
+    setExcluindoUsuarioId(usr.Id);
+    fecharAlerta();
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/admin/usuarios/excluir`,
+        {
+          adminEmail: adminEmail.trim(),
+          adminSenha,
+          usuarioId: Number(usr.Id),
+        },
+        { timeout: 15000 }
+      );
+
+      mostrarAlerta("success", res.data?.message || "Usuário excluído com sucesso.");
+      if (Number(editandoUsuarioId) === Number(usr.Id)) {
+        limparFormularioUsuario();
+      }
+      if (String(usuarioSelecionadoId) === String(usr.Id)) {
+        setUsuarioSelecionadoId("");
+      }
+      await carregarDadosAdmin();
+    } catch (err) {
+      console.error("Erro ao excluir usuário:", err);
+      mostrarAlerta("error", err.response?.data?.message || "Erro ao excluir usuário.");
+    } finally {
+      setExcluindoUsuarioId(null);
+    }
+  };
 
   const handleFecharPonto = async (usuarioId, contabilizarHoras) => {
     if (!usuarioId || fechandoUsuarioId || zerandoHoras) return;
@@ -426,7 +542,7 @@ function Admin() {
               Administração - Meteoro
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Auditoria diária, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
+              Usuários, auditoria diária, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
             </Typography>
           </Box>
           <Button variant="outlined" color="secondary" href="/presenca">
@@ -488,6 +604,189 @@ function Admin() {
 
         {autenticado && (
           <>
+            <Paper elevation={2} sx={{ p: 3, mb: 3 }}>
+              <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
+                {editandoUsuarioId ? `Editar Usuário (ID #${editandoUsuarioId})` : "Adicionar Novo Usuário"}
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+                {editandoUsuarioId
+                  ? "Deixe a senha em branco para manter a senha atual do membro."
+                  : "Se não preencher a senha inicial, será definida como 123456 e exigirá troca no primeiro acesso."}
+              </Typography>
+              <Divider sx={{ mb: 2 }} />
+
+              <Box component="form" onSubmit={handleSalvarUsuario}>
+                <Grid container spacing={2} alignItems="center">
+                  <Grid item xs={12} sm={6} md={3}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      label="Nome Completo"
+                      value={nomeUsuarioForm}
+                      disabled={salvandoUsuario || zerandoHoras}
+                      onChange={(e) => setNomeUsuarioForm(e.target.value)}
+                    />
+                  </Grid>
+                  <Grid item xs={12} sm={6} md={3}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      type="email"
+                      label="E-mail"
+                      value={emailUsuarioForm}
+                      disabled={salvandoUsuario || zerandoHoras}
+                      onChange={(e) => setEmailUsuarioForm(e.target.value)}
+                    />
+                  </Grid>
+                  <Grid item xs={12} sm={6} md={3}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      label="Cargo"
+                      placeholder="Ex.: Trainee, Diretor..."
+                      value={cargoUsuarioForm}
+                      disabled={salvandoUsuario || zerandoHoras}
+                      onChange={(e) => setCargoUsuarioForm(e.target.value)}
+                    />
+                  </Grid>
+                  <Grid item xs={12} sm={6} md={3}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      type="password"
+                      label={editandoUsuarioId ? "Nova Senha (opcional)" : "Senha Inicial (opcional)"}
+                      placeholder="Mínimo 6 caracteres"
+                      value={senhaUsuarioForm}
+                      disabled={salvandoUsuario || zerandoHoras}
+                      onChange={(e) => setSenhaUsuarioForm(e.target.value)}
+                    />
+                  </Grid>
+
+                  <Grid item xs={12} sm={6} md={3}>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={isAdminForm}
+                          disabled={salvandoUsuario || zerandoHoras}
+                          onChange={(e) => setIsAdminForm(e.target.checked)}
+                        />
+                      }
+                      label="Administrador (isAdmin)"
+                    />
+                  </Grid>
+                  <Grid item xs={12} sm={6} md={4}>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={primeiroLoginForm}
+                          disabled={salvandoUsuario || zerandoHoras}
+                          onChange={(e) => setPrimeiroLoginForm(e.target.checked)}
+                        />
+                      }
+                      label="Exigir troca de senha no 1º acesso"
+                    />
+                  </Grid>
+                  <Grid item xs={12} md={5}>
+                    <Box sx={{ display: "flex", gap: 1, justifyContent: { xs: "stretch", md: "flex-end" } }}>
+                      {editandoUsuarioId && (
+                        <Button
+                          type="button"
+                          variant="outlined"
+                          color="inherit"
+                          disabled={salvandoUsuario || zerandoHoras}
+                          onClick={limparFormularioUsuario}
+                        >
+                          Cancelar Edição
+                        </Button>
+                      )}
+                      <Button
+                        type="submit"
+                        variant="contained"
+                        color="primary"
+                        disabled={salvandoUsuario || zerandoHoras}
+                      >
+                        {salvandoUsuario
+                          ? "Salvando..."
+                          : editandoUsuarioId
+                          ? "Salvar Alterações"
+                          : "Adicionar Usuário"}
+                      </Button>
+                    </Box>
+                  </Grid>
+                </Grid>
+              </Box>
+
+              <Divider sx={{ my: 3 }} />
+
+              <Typography variant="subtitle1" fontWeight={600} sx={{ mb: 1.5 }}>
+                Todos os Usuários do Sistema ({usuariosLista.length})
+              </Typography>
+              <TableContainer>
+                <Table size="small">
+                  <TableHead>
+                    <TableRow>
+                      <TableCell><strong>ID</strong></TableCell>
+                      <TableCell><strong>Nome</strong></TableCell>
+                      <TableCell><strong>E-mail</strong></TableCell>
+                      <TableCell><strong>Cargo</strong></TableCell>
+                      <TableCell><strong>Horas</strong></TableCell>
+                      <TableCell><strong>Perfil</strong></TableCell>
+                      <TableCell align="right"><strong>Ações</strong></TableCell>
+                    </TableRow>
+                  </TableHead>
+                  <TableBody>
+                    {usuariosLista.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
+                          Nenhum usuário encontrado.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      usuariosLista.map((usr) => {
+                        const ehAdmin = Number(usr.isAdmin) === 1;
+                        return (
+                          <TableRow key={usr.Id}>
+                            <TableCell>{usr.Id}</TableCell>
+                            <TableCell>{usr.Nome}</TableCell>
+                            <TableCell>{usr.Email}</TableCell>
+                            <TableCell>{usr.Cargo}</TableCell>
+                            <TableCell>{usr.horas || "00:00:00"}</TableCell>
+                            <TableCell>
+                              <Chip
+                                label={ehAdmin ? "Admin" : "Membro"}
+                                color={ehAdmin ? "secondary" : "default"}
+                                size="small"
+                              />
+                            </TableCell>
+                            <TableCell align="right">
+                              <IconButton
+                                size="small"
+                                color="primary"
+                                disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
+                                onClick={() => iniciarEdicaoUsuario(usr)}
+                                title="Editar usuário"
+                              >
+                                <EditOutlinedIcon fontSize="small" />
+                              </IconButton>
+                              <IconButton
+                                size="small"
+                                color="error"
+                                disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
+                                onClick={() => handleExcluirUsuario(usr)}
+                                title="Excluir usuário"
+                              >
+                                <DeleteOutlineIcon fontSize="small" />
+                              </IconButton>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })
+                    )}
+                  </TableBody>
+                </Table>
+              </TableContainer>
+            </Paper>
+
             <Grid container spacing={3} sx={{ mb: 3 }}>
               <Grid item xs={12} md={5}>
                 <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
