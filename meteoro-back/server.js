@@ -1034,7 +1034,7 @@ app.post('/esqueci-senha', emailLimiter, (req, res) => {
     );
 });
 
-app.post('/redefinir-senha', authLimiter, (req, res) => {
+app.post('/redefinir-senha', authLimiter, async (req, res) => {
     const { email, codigo, novaSenha } = req.body || {};
 
     if (!email || !codigo || !novaSenha) {
@@ -1054,17 +1054,15 @@ app.post('/redefinir-senha', authLimiter, (req, res) => {
     const emailLimpo = normalizarEmail(email);
     const codigoLimpo = String(codigo).trim();
 
-    db.query(
-        'SELECT Id, Senha, reset_token, reset_expires FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1',
-        [emailLimpo],
-        (err, results) => {
-            if (err) {
-                console.error('Erro ao validar código:', err);
-                return res.status(500).json({ message: 'Erro interno no servidor.' });
-            }
+    try {
+        const resultado = await executarEmTransacao(async (queryTx) => {
+            const results = await queryTx(
+                'SELECT Id, Senha, reset_token, reset_expires FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1 FOR UPDATE',
+                [emailLimpo]
+            );
 
             if (!results || results.length === 0) {
-                return res.status(400).json({ message: 'Dados inválidos ou código expirado.' });
+                return { ok: false, status: 400, message: 'Dados inválidos ou código expirado.' };
             }
 
             const usuario = results[0];
@@ -1072,29 +1070,42 @@ app.post('/redefinir-senha', authLimiter, (req, res) => {
             const expirou = !usuario.reset_expires || new Date(usuario.reset_expires) < agora;
 
             if (!usuario.reset_token || usuario.reset_token !== codigoLimpo || expirou) {
-                return res.status(400).json({ message: 'Código inválido ou expirado.' });
+                return { ok: false, status: 400, message: 'Código inválido ou expirado.' };
             }
 
             if (usuario.Senha && bcrypt.compareSync(senhaTexto, String(usuario.Senha))) {
-                return res.status(400).json({ message: 'Escolha uma senha diferente da senha atual.' });
+                return { ok: false, status: 400, message: 'Escolha uma senha diferente da senha atual.' };
             }
 
             const novoHash = bcrypt.hashSync(senhaTexto, 10);
 
-            db.query(
-                'UPDATE Usuario SET Senha = ?, reset_token = NULL, reset_expires = NULL, primeiro_login = 0 WHERE Id = ?',
-                [novoHash, usuario.Id],
-                (saveErr) => {
-                    if (saveErr) {
-                        console.error('Erro ao atualizar senha:', saveErr);
-                        return res.status(500).json({ message: 'Erro ao salvar a nova senha.' });
-                    }
-
-                    return res.json({ message: 'Senha alterada com sucesso! Você já pode entrar.' });
-                }
+            const upRes = await queryTx(
+                `
+                UPDATE Usuario
+                SET Senha = ?, reset_token = NULL, reset_expires = NULL, primeiro_login = 0
+                WHERE Id = ?
+                  AND reset_token = ?
+                  AND reset_expires > NOW()
+                `,
+                [novoHash, usuario.Id, codigoLimpo]
             );
+
+            if (!upRes || upRes.affectedRows === 0) {
+                return { ok: false, status: 400, message: 'Código inválido ou expirado.' };
+            }
+
+            return { ok: true, status: 200, message: 'Senha alterada com sucesso! Você já pode entrar.' };
+        });
+
+        if (!resultado.ok) {
+            return res.status(resultado.status).json({ message: resultado.message });
         }
-    );
+
+        return res.json({ message: resultado.message });
+    } catch (err) {
+        console.error('Erro ao redefinir senha:', err);
+        return res.status(500).json({ message: 'Erro interno ao salvar a nova senha.' });
+    }
 });
 
 app.post('/login', authLimiter, (req, res) => {
@@ -1109,7 +1120,10 @@ app.post('/login', authLimiter, (req, res) => {
         const sql = 'SELECT Id, Email, Senha, esta_na_sede FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
 
         db.query(sql, [emailNormalizado], (err, data) => {
-            if (err) return res.status(500).json({ message: 'Erro no Login', error: err });
+            if (err) {
+                console.error('Erro no login:', err);
+                return res.status(500).json({ message: 'Erro interno no login.' });
+            }
 
             if (data.length > 0 && Number(data[0].esta_na_sede) === 1) {
                 const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
@@ -1122,7 +1136,7 @@ app.post('/login', authLimiter, (req, res) => {
     });
 });
 
-app.post('/marcar-presenca', authLimiter, (req, res) => {
+app.post('/marcar-presenca', authLimiter, async (req, res) => {
     const emailNormalizado = normalizarEmail(req.body?.email);
     const senha = req.body?.senha;
 
@@ -1136,61 +1150,71 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
         });
     }
 
-    limparPontosExpirados(() => {
-        const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas, primeiro_login FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
+    await new Promise((resolve) => limparPontosExpirados(resolve));
 
-        db.query(sqlSelectUser, [emailNormalizado], async (err, data) => {
-            if (err) {
-                return res.status(500).json({ message: 'Erro no Login', error: err });
+    try {
+        const resultado = await executarEmTransacao(async (queryTx) => {
+            const data = await queryTx(
+                'SELECT Id, Senha, esta_na_sede, horas, primeiro_login FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1 FOR UPDATE',
+                [emailNormalizado]
+            );
+
+            if (!data || data.length === 0) {
+                return { tipo: 'invalido' };
             }
 
-            if (data.length > 0) {
-                const user = data[0];
-                const senhaValida = bcrypt.compareSync(String(senha), String(user.Senha || ''));
-
-                if (senhaValida) {
-                    if (Number(user.primeiro_login) === 1) {
-                        return res.status(428).json({
-                            primeiroLogin: true,
-                            requiresPasswordChange: true,
-                            message: 'Primeiro acesso detectado: troque sua senha antes de registrar presença.',
-                        });
-                    }
-
-                    if (Number(user.esta_na_sede) !== 1) {
-                        try {
-                            const abriu = await executarEmTransacao(async (queryTx) => {
-                                const upRes = await queryTx(
-                                    'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ? AND esta_na_sede <> 1',
-                                    [user.Id]
-                                );
-                                if (!upRes || upRes.affectedRows === 0) {
-                                    return false;
-                                }
-                                await queryTx('INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())', [user.Id]);
-                                return true;
-                            });
-
-                            if (!abriu) {
-                                return res.json('Informações incorretas');
-                            }
-
-                            return res.json([{
-                                Id: user.Id,
-                                esta_na_sede: 1,
-                                horas: user.horas,
-                            }]);
-                        } catch (txErr) {
-                            console.error('Erro na transação ao marcar presença:', txErr);
-                            return res.status(500).json({ message: 'Erro ao registrar presença', error: txErr });
-                        }
-                    }
-                }
+            const user = data[0];
+            const senhaValida = bcrypt.compareSync(String(senha), String(user.Senha || ''));
+            if (!senhaValida) {
+                return { tipo: 'invalido' };
             }
 
-            return res.json('Informações incorretas');
+            if (Number(user.primeiro_login) === 1) {
+                return { tipo: 'primeiro_login' };
+            }
+
+            if (Number(user.esta_na_sede) === 1) {
+                return { tipo: 'invalido' };
+            }
+
+            const upRes = await queryTx(
+                'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ? AND esta_na_sede <> 1',
+                [user.Id]
+            );
+
+            if (!upRes || upRes.affectedRows === 0) {
+                return { tipo: 'invalido' };
+            }
+
+            await queryTx('INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())', [user.Id]);
+
+            return {
+                tipo: 'ok',
+                usuario: [{
+                    Id: user.Id,
+                    esta_na_sede: 1,
+                    horas: user.horas,
+                }],
+            };
         });
-    });
+
+        if (resultado.tipo === 'primeiro_login') {
+            return res.status(428).json({
+                primeiroLogin: true,
+                requiresPasswordChange: true,
+                message: 'Primeiro acesso detectado: troque sua senha antes de registrar presença.',
+            });
+        }
+
+        if (resultado.tipo === 'ok') {
+            return res.json(resultado.usuario);
+        }
+
+        return res.json('Informações incorretas');
+    } catch (txErr) {
+        console.error('Erro na transação ao marcar presença:', txErr);
+        return res.status(500).json({ message: 'Erro interno ao registrar presença.' });
+    }
 });
 
 app.post('/marcar-saida', (req, res) => {
@@ -1202,7 +1226,8 @@ app.post('/marcar-saida', (req, res) => {
     limparPontosExpirados(() => {
         db.query('SELECT Id, esta_na_sede FROM Usuario WHERE Id = ? LIMIT 1', [idLimpo], async (err, data) => {
             if (err) {
-                return res.status(500).json({ message: 'Erro no Login', error: err });
+                console.error('Erro ao consultar usuário para marcar saída:', err);
+                return res.status(500).json({ message: 'Erro interno ao consultar usuário.' });
             }
             if (!data || data.length === 0 || Number(data[0].esta_na_sede) === 0) {
                 return res.json('Informações incorretas');
@@ -1256,7 +1281,7 @@ app.post('/marcar-saida', (req, res) => {
                 return res.json('Saida marcada com sucesso');
             } catch (txErr) {
                 console.error('Erro na transação ao marcar saída:', txErr);
-                return res.status(500).json({ message: 'Erro ao registrar saída', error: txErr });
+                return res.status(500).json({ message: 'Erro interno ao registrar saída.' });
             }
         });
     });
@@ -1266,7 +1291,10 @@ app.get('/membros-presentes', (req, res) => {
     limparPontosExpirados(() => {
         const sql = 'SELECT Usuario.Id as Id, Nome, Email, Cargo, horas, Entrada FROM Usuario INNER JOIN Horarios on Usuario.Id = Horarios.IdUsuario WHERE esta_na_sede = 1 AND isnull(Horarios.Saida)';
         db.query(sql, (err, data) => {
-            if (err) return res.status(500).json({ message: 'Erro na Consulta Membros Presentes', error: err });
+            if (err) {
+                console.error('Erro na consulta membros presentes:', err);
+                return res.status(500).json({ message: 'Erro interno na consulta de membros presentes.' });
+            }
             return res.json(data);
         });
     });
@@ -1275,7 +1303,8 @@ app.get('/membros-presentes', (req, res) => {
 app.get('/ranking-membros', (req, res) => {
     buscarDadosSemanaisMembros((err, resultado) => {
         if (err) {
-            return res.status(500).json({ message: 'Erro na Consulta Ranking dos Membros', error: err });
+            console.error('Erro na consulta ranking dos membros:', err);
+            return res.status(500).json({ message: 'Erro interno na consulta do ranking.' });
         }
         verificarENotificarMetasSemanais();
         return res.json(resultado);
