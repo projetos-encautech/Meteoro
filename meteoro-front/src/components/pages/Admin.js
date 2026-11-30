@@ -147,6 +147,7 @@ function Admin() {
   const carregarDadosAdmin = useCallback(
     async (e) => {
       if (e) e.preventDefault();
+      if (zerandoHoras) return;
 
       if (!adminEmail.trim() || !adminSenha) {
         mostrarAlerta("warning", "Informe o e-mail e a senha de administrador.");
@@ -193,11 +194,11 @@ function Admin() {
         setCarregandoResumo(false);
       }
     },
-    [adminEmail, adminSenha, mostrarAlerta, usuarioSelecionadoId]
+    [adminEmail, adminSenha, mostrarAlerta, usuarioSelecionadoId, zerandoHoras]
   );
 
   const handleFecharPonto = async (usuarioId, contabilizarHoras) => {
-    if (!usuarioId || fechandoUsuarioId) return;
+    if (!usuarioId || fechandoUsuarioId || zerandoHoras) return;
 
     setFechandoUsuarioId(String(usuarioId));
     fecharAlerta();
@@ -275,8 +276,8 @@ function Admin() {
     }
 
     const mensagemConfirmacao = apenasSelecionado
-      ? `Tem certeza que deseja zerar as horas de ${membroAlvo?.Nome || "este membro"} no banco de dados?`
-      : "Tem certeza que deseja zerar as horas de TODOS os membros no banco de dados agora?";
+      ? `Tem certeza que deseja zerar as horas de ${membroAlvo?.Nome || "este membro"} no banco de dados e remover registros de Horarios com mais de 15 dias?`
+      : "Tem certeza que deseja zerar as horas de TODOS os membros no banco de dados agora e remover registros de Horarios com mais de 15 dias?";
 
     if (!window.confirm(mensagemConfirmacao)) {
       return;
@@ -413,6 +414,7 @@ function Admin() {
 
   const pontosAbertos = registrosDia.filter((r) => !r.Saida);
   const bloqueadoHoras = salvandoHoras || zerandoHoras;
+  const bloqueadoPainel = carregandoResumo || zerandoHoras;
 
   return (
     <ThemeProvider theme={theme}>
@@ -454,7 +456,7 @@ function Admin() {
                   label="E-mail do Administrador"
                   placeholder="seu.email@encautech.com"
                   value={adminEmail}
-                  disabled={carregandoResumo}
+                  disabled={bloqueadoPainel}
                   onChange={(e) => setAdminEmail(e.target.value)}
                 />
               </Grid>
@@ -465,7 +467,7 @@ function Admin() {
                   type="password"
                   label="Senha do Administrador"
                   value={adminSenha}
-                  disabled={carregandoResumo}
+                  disabled={bloqueadoPainel}
                   onChange={(e) => setAdminSenha(e.target.value)}
                 />
               </Grid>
@@ -475,7 +477,7 @@ function Admin() {
                   fullWidth
                   variant="contained"
                   color="primary"
-                  disabled={carregandoResumo}
+                  disabled={bloqueadoPainel}
                 >
                   {carregandoResumo ? "Carregando..." : autenticado ? "Atualizar Painel" : "Acessar Painel"}
                 </Button>
@@ -503,6 +505,7 @@ function Admin() {
                     control={
                       <Checkbox
                         checked={contabilizarAoFechar}
+                        disabled={zerandoHoras}
                         onChange={(e) => setContabilizarAoFechar(e.target.checked)}
                       />
                     }
@@ -518,6 +521,9 @@ function Admin() {
                 <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
                   <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
                     Ajuste e Reset de Horas
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+                    Zerar horas define o saldo em 00:00:00, atualiza o marco de contagem semanal e remove registros de Horarios com mais de 15 dias para liberar espaço no banco.
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
                   <Box component="form" onSubmit={handleAjustarHoras}>
@@ -875,7 +881,7 @@ function Admin() {
                                   size="small"
                                   variant="contained"
                                   color="secondary"
-                                  disabled={fechandoUsuarioId === String(reg.IdUsuario)}
+                                  disabled={fechandoUsuarioId === String(reg.IdUsuario) || zerandoHoras}
                                   onClick={() => handleFecharPonto(reg.IdUsuario, contabilizarAoFechar)}
                                 >
                                   {fechandoUsuarioId === String(reg.IdUsuario) ? "Fechando..." : "Fechar Ponto"}
