@@ -114,7 +114,10 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [acaoId, setAcaoId] = useState(null);
   const [etapaAcao, setEtapaAcao] = useState(""); // "gps" | "api" | ""
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
+
   const coldStartTimerRef = useRef(null);
+  const desmontadoRef = useRef(false);
+  const requisicaoSeqRef = useRef(0);
 
   const limparColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current) {
@@ -124,22 +127,27 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   }, []);
 
   useEffect(() => {
+    desmontadoRef.current = false;
     return () => {
+      desmontadoRef.current = true;
       limparColdStartTimer();
     };
   }, [limparColdStartTimer]);
 
   const mostrarAlerta = useCallback((severity, message) => {
+    if (desmontadoRef.current) return;
     setAlerta({ open: true, severity, message });
   }, []);
 
   const agendarAvisoColdStart = useCallback(() => {
     limparColdStartTimer();
     coldStartTimerRef.current = setTimeout(() => {
-      mostrarAlerta(
-        "info",
-        "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
-      );
+      if (!desmontadoRef.current) {
+        mostrarAlerta(
+          "info",
+          "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
+        );
+      }
     }, COLD_START_DELAY_MS);
   }, [limparColdStartTimer, mostrarAlerta]);
 
@@ -148,19 +156,26 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   };
 
   const fetchData = useCallback(async () => {
-    setCarregando(true);
+    const seqAtual = ++requisicaoSeqRef.current;
+    if (!desmontadoRef.current) {
+      setCarregando(true);
+    }
     agendarAvisoColdStart();
     try {
       const response = await axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 });
       limparColdStartTimer();
+      if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
       setUserData(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
       limparColdStartTimer();
+      if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
       console.error("Erro ao buscar dados da API:", error);
       mostrarAlerta("error", "Não foi possível atualizar a lista de pontos abertos.");
     } finally {
       limparColdStartTimer();
-      setCarregando(false);
+      if (!desmontadoRef.current && seqAtual === requisicaoSeqRef.current) {
+        setCarregando(false);
+      }
     }
   }, [agendarAvisoColdStart, limparColdStartTimer, mostrarAlerta]);
 
@@ -185,6 +200,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
 
     try {
       const position = await obterPosicaoComFallback();
+      if (desmontadoRef.current) return;
       const { latitude, longitude, accuracy } = position.coords;
       const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
 
@@ -204,6 +220,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       agendarAvisoColdStart();
       const res = await axios.post(`${API_URL}/marcar-saida`, { Id }, { timeout: 15000 });
       limparColdStartTimer();
+      if (desmontadoRef.current) return;
 
       if (res.data === "Informações incorretas") {
         await fetchData();
@@ -226,11 +243,13 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       mostrarAlerta("success", `Saída registrada e horas atualizadas com sucesso!${avisoPrecisaoBaixa}`);
     } catch (err) {
       limparColdStartTimer();
+      if (desmontadoRef.current) return;
       if (err && typeof err.code === "number") {
         mostrarAlerta("error", obterMensagemErroGeolocalizacao(err));
       } else {
         console.error(err);
         await fetchData();
+        if (desmontadoRef.current) return;
         const msgServidor =
           err?.code === "ECONNABORTED"
             ? "O servidor demorou para responder ao encerrar o ponto. Tente novamente."
@@ -239,8 +258,10 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       }
     } finally {
       limparColdStartTimer();
-      setAcaoId(null);
-      setEtapaAcao("");
+      if (!desmontadoRef.current) {
+        setAcaoId(null);
+        setEtapaAcao("");
+      }
     }
   }
 
