@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -9,6 +9,7 @@ import { Typography } from "@mui/material";
 import axios from "axios";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
+const COLD_START_DELAY_MS = 3500;
 
 function obterIniciais(nome) {
   if (!nome || typeof nome !== "string") return "E";
@@ -20,21 +21,61 @@ function obterIniciais(nome) {
 function CardHorasFeita({ atualizacaoKey = 0 }) {
   const [userData, setUserData] = useState([]);
   const [carregando, setCarregando] = useState(true);
-  const [erroBusca, setErroBusca] = useState("");
+  const [alerta, setAlerta] = useState({ open: false, severity: "error", message: "" });
+  const coldStartTimerRef = useRef(null);
+
+  const limparColdStartTimer = useCallback(() => {
+    if (coldStartTimerRef.current) {
+      clearTimeout(coldStartTimerRef.current);
+      coldStartTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      limparColdStartTimer();
+    };
+  }, [limparColdStartTimer]);
+
+  const mostrarAlerta = useCallback((severity, message) => {
+    setAlerta({ open: true, severity, message });
+  }, []);
+
+  const fecharAlerta = () => {
+    setAlerta((prev) => ({ ...prev, open: false }));
+  };
+
+  const agendarAvisoColdStart = useCallback(() => {
+    limparColdStartTimer();
+    coldStartTimerRef.current = setTimeout(() => {
+      mostrarAlerta(
+        "info",
+        "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
+      );
+    }, COLD_START_DELAY_MS);
+  }, [limparColdStartTimer, mostrarAlerta]);
 
   const fetchData = useCallback(async () => {
     setCarregando(true);
+    agendarAvisoColdStart();
     try {
       const response = await axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 });
+      limparColdStartTimer();
       setUserData(Array.isArray(response.data) ? response.data : []);
-      setErroBusca("");
+      setAlerta((prev) => (prev.severity === "info" ? { ...prev, open: false } : prev));
     } catch (error) {
+      limparColdStartTimer();
       console.error("Erro ao buscar dados da API:", error);
-      setErroBusca("Não foi possível carregar o ranking de horas.");
+      const mensagem =
+        error?.code === "ECONNABORTED"
+          ? "O servidor demorou para responder ao carregar o ranking. Tente novamente."
+          : "Não foi possível carregar o ranking de horas.";
+      mostrarAlerta("error", mensagem);
     } finally {
+      limparColdStartTimer();
       setCarregando(false);
     }
-  }, []);
+  }, [agendarAvisoColdStart, limparColdStartTimer, mostrarAlerta]);
 
   useEffect(() => {
     fetchData();
@@ -42,9 +83,9 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
 
   return (
     <Box sx={{ mt: 1.5, width: "100%" }}>
-      <Collapse in={Boolean(erroBusca)}>
-        <Alert severity="error" onClose={() => setErroBusca("")} sx={{ mb: 1.5 }}>
-          {erroBusca}
+      <Collapse in={alerta.open}>
+        <Alert severity={alerta.severity} onClose={fecharAlerta} sx={{ mb: 1.5 }}>
+          {alerta.message}
         </Alert>
       </Collapse>
 
