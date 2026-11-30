@@ -5,6 +5,7 @@ import Chip from "@mui/material/Chip";
 import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
 import CircularProgress from "@mui/material/CircularProgress";
+import LinearProgress from "@mui/material/LinearProgress";
 import { Typography } from "@mui/material";
 import axios from "axios";
 
@@ -16,6 +17,20 @@ function obterIniciais(nome) {
   const partes = nome.trim().split(/\s+/);
   if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
   return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
+}
+
+function calcularProgressoMeta(user, metaHoras) {
+  if (!metaHoras || metaHoras <= 0) return 100;
+  if (typeof user?.segundos_semana === "number") {
+    const pct = (user.segundos_semana / (metaHoras * 3600)) * 100;
+    return Math.max(0, Math.min(100, pct));
+  }
+  const partes = String(user?.horas_semana || "00:00:00").split(":").map(Number);
+  if (partes.length === 3 && partes.every((n) => !Number.isNaN(n))) {
+    const totalHoras = partes[0] + partes[1] / 60 + partes[2] / 3600;
+    return Math.max(0, Math.min(100, (totalHoras / metaHoras) * 100));
+  }
+  return 0;
 }
 
 function CardHorasFeita({ atualizacaoKey = 0 }) {
@@ -136,6 +151,7 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
             const meta = Number(user.meta_semanal_horas ?? 4);
             const cumprida = Boolean(user.cumprida_semana);
             const emFerias = Boolean(user.em_ferias);
+            const progresso = calcularProgressoMeta(user, meta);
 
             return (
               <Box
@@ -156,6 +172,7 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
               >
                 <Avatar
                   src=""
+                  alt={user.Nome || "Membro"}
                   sx={{
                     borderRadius: 2.5,
                     width: 44,
@@ -234,6 +251,20 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
                       </Typography>
                     )}
                   </Box>
+
+                  {!emFerias && meta > 0 && (
+                    <LinearProgress
+                      variant="determinate"
+                      value={progresso}
+                      color={cumprida ? "success" : "primary"}
+                      sx={{
+                        mt: 0.75,
+                        height: 5,
+                        borderRadius: 99,
+                        bgcolor: "rgba(0, 0, 0, 0.08)",
+                      }}
+                    />
+                  )}
                 </Box>
               </Box>
             );

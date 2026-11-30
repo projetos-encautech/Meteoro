@@ -127,6 +127,10 @@ function Admin() {
   const [semanasConfiguradas, setSemanasConfiguradas] = useState([]);
   const [periodosFerias, setPeriodosFerias] = useState([]);
 
+  const [tempoMinimoMinutos, setTempoMinimoMinutos] = useState("30");
+  const [tempoMinimoAtivo, setTempoMinimoAtivo] = useState(30);
+  const [salvandoMinimoPonto, setSalvandoMinimoPonto] = useState(false);
+
   const [buscaUsuario, setBuscaUsuario] = useState("");
   const [buscaPonto, setBuscaPonto] = useState("");
   const [filtroStatusPonto, setFiltroStatusPonto] = useState("todos");
@@ -295,6 +299,13 @@ function Admin() {
         setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
         setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
         setUsuariosLista(Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : []);
+
+        const minimoRecebido = Number(resConfigs.data?.tempoMinimoMinutos);
+        if (Number.isInteger(minimoRecebido) && minimoRecebido >= 0) {
+          setTempoMinimoAtivo(minimoRecebido);
+          setTempoMinimoMinutos(String(minimoRecebido));
+        }
+
         setAutenticado(true);
 
         if (!usuarioSelecionadoId && listaMembros.length > 0) {
@@ -320,6 +331,46 @@ function Admin() {
       zerandoHoras,
     ]
   );
+
+  const handleSalvarMinimoPonto = async (e) => {
+    e.preventDefault();
+    if (salvandoMinimoPonto) return;
+
+    const minutosNum = Number(tempoMinimoMinutos);
+    if (!Number.isInteger(minutosNum) || minutosNum < 0 || minutosNum > 240) {
+      mostrarAlerta("warning", "Informe um valor inteiro de minutos entre 0 e 240.");
+      return;
+    }
+
+    setSalvandoMinimoPonto(true);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/admin/configurar-minimo-ponto`,
+        {
+          adminEmail: adminEmail.trim().toLowerCase(),
+          adminSenha,
+          tempoMinimoMinutos: minutosNum,
+        },
+        { timeout: 15000 }
+      );
+
+      limparColdStartTimer();
+      const confirmado = Number(res.data?.tempoMinimoMinutos ?? minutosNum);
+      setTempoMinimoAtivo(confirmado);
+      setTempoMinimoMinutos(String(confirmado));
+      mostrarAlerta("success", res.data?.message || "Tempo mínimo de ponto atualizado.");
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao salvar tempo mínimo de ponto:", err);
+      tratarErroAdmin(err, "Erro ao atualizar tempo mínimo de ponto.");
+    } finally {
+      limparColdStartTimer();
+      setSalvandoMinimoPonto(false);
+    }
+  };
 
   const handleSalvarUsuario = async (e) => {
     e.preventDefault();
@@ -710,7 +761,7 @@ function Admin() {
               Administração - Meteoro
             </Typography>
             <Typography variant="body2" color="text.secondary">
-              Usuários, auditoria diária, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
+              Usuários, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
             </Typography>
           </Box>
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
@@ -816,6 +867,100 @@ function Admin() {
 
         {autenticado && (
           <>
+            {/* Controle de Tempo Mínimo de Ponto */}
+            <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
+              <Box
+                sx={{
+                  display: "flex",
+                  flexDirection: { xs: "column", sm: "row" },
+                  justifyContent: "space-between",
+                  alignItems: { xs: "flex-start", sm: "center" },
+                  gap: 1,
+                  mb: 1,
+                }}
+              >
+                <Typography variant="h6" fontWeight={600}>
+                  Tempo Mínimo de Ponto para Contabilizar Horas
+                </Typography>
+                <Chip
+                  label={`Atual: ${tempoMinimoAtivo} min`}
+                  color={tempoMinimoAtivo > 0 ? "primary" : "default"}
+                  size="small"
+                />
+              </Box>
+              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                Se o membro tentar fechar o ponto antes desse tempo, receberá o aviso para fechar sem contabilizar horas ou continuar com o ponto aberto. Use 0 para desativar o mínimo.
+              </Typography>
+              <Box component="form" onSubmit={handleSalvarMinimoPonto}>
+                <Grid container spacing={2} alignItems="center">
+                  <Grid item xs={12} sm={4} md={3}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      type="number"
+                      label="Mínimo (minutos)"
+                      value={tempoMinimoMinutos}
+                      disabled={salvandoMinimoPonto}
+                      onChange={(e) => setTempoMinimoMinutos(e.target.value)}
+                      inputProps={{ min: 0, max: 240, step: 1 }}
+                    />
+                  </Grid>
+                  <Grid item xs={12} sm={8} md={6}>
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outlined"
+                        disabled={salvandoMinimoPonto}
+                        onClick={() => setTempoMinimoMinutos("0")}
+                      >
+                        0 min
+                      </Button>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outlined"
+                        disabled={salvandoMinimoPonto}
+                        onClick={() => setTempoMinimoMinutos("15")}
+                      >
+                        15 min
+                      </Button>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outlined"
+                        disabled={salvandoMinimoPonto}
+                        onClick={() => setTempoMinimoMinutos("30")}
+                      >
+                        30 min
+                      </Button>
+                      <Button
+                        type="button"
+                        size="small"
+                        variant="outlined"
+                        disabled={salvandoMinimoPonto}
+                        onClick={() => setTempoMinimoMinutos("60")}
+                      >
+                        60 min
+                      </Button>
+                    </Stack>
+                  </Grid>
+                  <Grid item xs={12} md={3}>
+                    <Button
+                      type="submit"
+                      fullWidth
+                      variant="contained"
+                      color="primary"
+                      disabled={salvandoMinimoPonto}
+                      sx={{ minHeight: 40 }}
+                    >
+                      {salvandoMinimoPonto ? "Salvando..." : "Salvar Mínimo"}
+                    </Button>
+                  </Grid>
+                </Grid>
+              </Box>
+            </Paper>
+
             <Paper ref={formUsuarioRef} elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
               <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
                 {editandoUsuarioId ? `Editar Usuário (ID #${editandoUsuarioId})` : "Adicionar Novo Usuário"}

@@ -26,13 +26,21 @@ import {
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 
-// Coordenadas da sede (CEFET-MG Leopoldina), raio permitido e tempo mínimo de ponto
+// Coordenadas da sede (CEFET-MG Leopoldina), raio permitido e fallback do tempo mínimo de ponto
 const SEDE_LAT = -21.533;
 const SEDE_LNG = -42.635;
 const RAIO_PERMITIDO_METROS = 150;
 const ALERTA_PRECISAO_METROS = 80;
 const COLD_START_DELAY_MS = 3500;
-const TEMPO_MINIMO_PONTO_SEGUNDOS = 30 * 60;
+const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
+
+function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PADRAO) {
+  const num = Number(valor);
+  if (!Number.isInteger(num) || num < 0 || num > 240) {
+    return fallback;
+  }
+  return num;
+}
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const R = 6371e3;
@@ -136,6 +144,7 @@ function obterIniciais(nome) {
 function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [userData, setUserData] = useState([]);
   const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
+  const [minimoPontoMinutos, setMinimoPontoMinutos] = useState(TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
   const [carregando, setCarregando] = useState(true);
   const [encerrandoProprioPonto, setEncerrandoProprioPonto] = useState(false);
   const [etapaAcao, setEtapaAcao] = useState(""); // "gps" | "api" | ""
@@ -146,11 +155,14 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     emailAlvo: "",
     accuracy: null,
     segundosDecorridos: 0,
+    minimoMinutos: TEMPO_MINIMO_PONTO_MINUTOS_PADRAO,
   });
 
   const coldStartTimerRef = useRef(null);
   const desmontadoRef = useRef(false);
   const requisicaoSeqRef = useRef(0);
+
+  const minimoPontoSegundos = minimoPontoMinutos * 60;
 
   const limparColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current) {
@@ -207,11 +219,28 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     }
     agendarAvisoColdStart();
     try {
-      const response = await axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 });
+      const [resMembros, resConfig] = await Promise.allSettled([
+        axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 }),
+        axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }),
+      ]);
+
       limparColdStartTimer();
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
-      const lista = Array.isArray(response.data) ? response.data : [];
+
+      if (resMembros.status !== "fulfilled") {
+        throw resMembros.reason;
+      }
+
+      const lista = Array.isArray(resMembros.value.data) ? resMembros.value.data : [];
       setUserData(lista);
+
+      if (resConfig.status === "fulfilled") {
+        const minsConfig = normalizarMinutosMinimo(
+          resConfig.value.data?.tempoMinimoMinutos,
+          TEMPO_MINIMO_PONTO_MINUTOS_PADRAO
+        );
+        setMinimoPontoMinutos(minsConfig);
+      }
 
       const idSessaoAtual = obterUsuarioAtivoSessao();
       if (idSessaoAtual && !lista.some((m) => String(m.Id) === String(idSessaoAtual))) {
@@ -239,7 +268,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   );
 
   const enviarSaidaParaApi = useCallback(
-    async ({ idAlvo, emailAlvo, accuracy, descartarHoras = false }) => {
+    async ({ idAlvo, emailAlvo, accuracy, descartarHoras = false, minimoAplicado = minimoPontoMinutos }) => {
       setEncerrandoProprioPonto(true);
       setEtapaAcao("api");
       agendarAvisoColdStart();
@@ -283,7 +312,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         if (descartarHoras) {
           mostrarAlerta(
             "info",
-            `Ponto fechado sem contabilizar horas (tempo inferior a 30 minutos).${avisoPrecisaoBaixa}`
+            `Ponto fechado sem contabilizar horas (tempo inferior ao mínimo de ${minimoAplicado} minuto(s)).${avisoPrecisaoBaixa}`
           );
         } else {
           mostrarAlerta(
@@ -296,12 +325,18 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         if (desmontadoRef.current) return;
 
         if (err?.response?.status === 409 && err?.response?.data?.requerConfirmacaoMinimo30Min) {
+          const minsServidor = normalizarMinutosMinimo(
+            err.response.data?.tempoMinimoMinutos,
+            minimoAplicado
+          );
+          setMinimoPontoMinutos(minsServidor);
           setDialogMinimo({
             open: true,
             idAlvo,
             emailAlvo,
             accuracy,
-            segundosDecorridos: TEMPO_MINIMO_PONTO_SEGUNDOS - 1,
+            segundosDecorridos: Math.max(0, minsServidor * 60 - 1),
+            minimoMinutos: minsServidor,
           });
           return;
         }
@@ -322,7 +357,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         }
       }
     },
-    [agendarAvisoColdStart, fetchData, limparColdStartTimer, mostrarAlerta, onSaidaRegistrada]
+    [agendarAvisoColdStart, fetchData, limparColdStartTimer, minimoPontoMinutos, mostrarAlerta, onSaidaRegistrada]
   );
 
   async function handleFecharMeuPonto(event) {
@@ -364,7 +399,11 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       }
 
       const segundosDecorridos = calcularSegundosDesdeEntrada(membroAtivo?.Entrada);
-      if (segundosDecorridos !== null && segundosDecorridos < TEMPO_MINIMO_PONTO_SEGUNDOS) {
+      if (
+        minimoPontoSegundos > 0 &&
+        segundosDecorridos !== null &&
+        segundosDecorridos < minimoPontoSegundos
+      ) {
         setEncerrandoProprioPonto(false);
         setEtapaAcao("");
         setDialogMinimo({
@@ -373,6 +412,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
           emailAlvo,
           accuracy,
           segundosDecorridos,
+          minimoMinutos: minimoPontoMinutos,
         });
         return;
       }
@@ -382,6 +422,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         emailAlvo,
         accuracy,
         descartarHoras: false,
+        minimoAplicado: minimoPontoMinutos,
       });
     } catch (err) {
       limparColdStartTimer();
@@ -398,10 +439,11 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   }
 
   function handleContinuarPontoAberto() {
+    const minsDialog = dialogMinimo.minimoMinutos ?? minimoPontoMinutos;
     setDialogMinimo((prev) => ({ ...prev, open: false }));
     mostrarAlerta(
       "info",
-      "Ponto mantido em aberto. Complete ao menos 30 minutos para contabilizar as horas."
+      `Ponto mantido em aberto. Complete ao menos ${minsDialog} minuto(s) para contabilizar as horas.`
     );
   }
 
@@ -415,6 +457,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       emailAlvo: dadosDialog.emailAlvo,
       accuracy: dadosDialog.accuracy,
       descartarHoras: true,
+      minimoAplicado: dadosDialog.minimoMinutos ?? minimoPontoMinutos,
     });
   }
 
@@ -424,9 +467,11 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       ? "Localizando..."
       : "Fechando ponto...";
 
+  const minimoDialogMinutos = dialogMinimo.minimoMinutos ?? minimoPontoMinutos;
+  const minimoDialogSegundos = minimoDialogMinutos * 60;
   const tempoDecorridoTexto = formatarMinutosSegundos(dialogMinimo.segundosDecorridos);
   const tempoRestanteTexto = formatarMinutosSegundos(
-    Math.max(0, TEMPO_MINIMO_PONTO_SEGUNDOS - dialogMinimo.segundosDecorridos)
+    Math.max(0, minimoDialogSegundos - dialogMinimo.segundosDecorridos)
   );
 
   return (
@@ -445,12 +490,13 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
           fullWidth
         >
           <DialogTitle sx={{ fontWeight: 700, color: "#4d4b5f" }}>
-            Ponto com menos de 30 minutos
+            Ponto com menos de {minimoDialogMinutos} minuto(s)
           </DialogTitle>
           <DialogContent>
             <DialogContentText sx={{ color: "#333" }}>
               Seu ponto está aberto há <strong>{tempoDecorridoTexto}</strong> (faltam{" "}
-              <strong>{tempoRestanteTexto}</strong> para atingir o mínimo de <strong>30 minutos</strong>).
+              <strong>{tempoRestanteTexto}</strong> para atingir o mínimo de{" "}
+              <strong>{minimoDialogMinutos} minuto(s)</strong>).
               <br />
               <br />
               Se fechar agora, o registro será encerrado <strong>sem contabilizar as horas</strong>. O que você deseja fazer?
