@@ -120,6 +120,7 @@ function Admin() {
   const [horasAjuste, setHorasAjuste] = useState("00:00:00");
   const [modoAjuste, setModoAjuste] = useState("somar");
   const [salvandoHoras, setSalvandoHoras] = useState(false);
+  const [zerandoHoras, setZerandoHoras] = useState(false);
 
   const [semanaInicio, setSemanaInicio] = useState(() => obterSegundaFeiraAtualBrasilia());
   const [metaHorasSemana, setMetaHorasSemana] = useState("4");
@@ -225,7 +226,7 @@ function Admin() {
 
   const handleAjustarHoras = async (e) => {
     e.preventDefault();
-    if (salvandoHoras) return;
+    if (salvandoHoras || zerandoHoras) return;
 
     if (!usuarioSelecionadoId) {
       mostrarAlerta("warning", "Selecione um membro para ajustar as horas.");
@@ -261,6 +262,47 @@ function Admin() {
       mostrarAlerta("error", err.response?.data?.message || "Erro ao ajustar horas do membro.");
     } finally {
       setSalvandoHoras(false);
+    }
+  };
+
+  const handleZerarHoras = async (apenasSelecionado = false) => {
+    if (salvandoHoras || zerandoHoras) return;
+
+    const membroAlvo = membros.find((m) => String(m.Id) === String(usuarioSelecionadoId));
+    if (apenasSelecionado && !usuarioSelecionadoId) {
+      mostrarAlerta("warning", "Selecione um membro para zerar as horas.");
+      return;
+    }
+
+    const mensagemConfirmacao = apenasSelecionado
+      ? `Tem certeza que deseja zerar as horas de ${membroAlvo?.Nome || "este membro"} no banco de dados?`
+      : "Tem certeza que deseja zerar as horas de TODOS os membros no banco de dados agora?";
+
+    if (!window.confirm(mensagemConfirmacao)) {
+      return;
+    }
+
+    setZerandoHoras(true);
+    fecharAlerta();
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/admin/zerar-horas`,
+        {
+          adminEmail: adminEmail.trim(),
+          adminSenha,
+          usuarioId: apenasSelecionado ? Number(usuarioSelecionadoId) : null,
+        },
+        { timeout: 15000 }
+      );
+
+      mostrarAlerta("success", res.data?.message || "Horas zeradas com sucesso.");
+      await carregarDadosAdmin();
+    } catch (err) {
+      console.error("Erro ao zerar horas:", err);
+      mostrarAlerta("error", err.response?.data?.message || "Erro ao zerar horas no banco de dados.");
+    } finally {
+      setZerandoHoras(false);
     }
   };
 
@@ -370,6 +412,7 @@ function Admin() {
   };
 
   const pontosAbertos = registrosDia.filter((r) => !r.Saida);
+  const bloqueadoHoras = salvandoHoras || zerandoHoras;
 
   return (
     <ThemeProvider theme={theme}>
@@ -474,7 +517,7 @@ function Admin() {
               <Grid item xs={12} md={7}>
                 <Paper elevation={2} sx={{ p: 3, height: "100%" }}>
                   <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
-                    Ajuste Manual de Horas
+                    Ajuste e Reset de Horas
                   </Typography>
                   <Divider sx={{ mb: 2 }} />
                   <Box component="form" onSubmit={handleAjustarHoras}>
@@ -486,7 +529,7 @@ function Admin() {
                           size="small"
                           label="Membro"
                           value={usuarioSelecionadoId}
-                          disabled={salvandoHoras}
+                          disabled={bloqueadoHoras}
                           onChange={(e) => setUsuarioSelecionadoId(e.target.value)}
                         >
                           {membros.map((m) => (
@@ -503,7 +546,7 @@ function Admin() {
                           size="small"
                           label="Operação"
                           value={modoAjuste}
-                          disabled={salvandoHoras}
+                          disabled={bloqueadoHoras}
                           onChange={(e) => setModoAjuste(e.target.value)}
                         >
                           <MenuItem value="somar">Somar ao total (+)</MenuItem>
@@ -517,7 +560,7 @@ function Admin() {
                           label="Tempo (HH:MM:SS)"
                           placeholder="01:30:00"
                           value={horasAjuste}
-                          disabled={salvandoHoras}
+                          disabled={bloqueadoHoras}
                           onChange={(e) => setHorasAjuste(e.target.value)}
                         />
                       </Grid>
@@ -527,10 +570,34 @@ function Admin() {
                           fullWidth
                           variant="contained"
                           color="secondary"
-                          disabled={salvandoHoras}
+                          disabled={bloqueadoHoras}
                           sx={{ height: "40px" }}
                         >
                           {salvandoHoras ? "Salvando..." : "Aplicar"}
+                        </Button>
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <Button
+                          type="button"
+                          fullWidth
+                          variant="outlined"
+                          color="error"
+                          disabled={bloqueadoHoras || !usuarioSelecionadoId}
+                          onClick={() => handleZerarHoras(true)}
+                        >
+                          {zerandoHoras ? "Zerando..." : "Zerar Horas do Membro"}
+                        </Button>
+                      </Grid>
+                      <Grid item xs={12} sm={6}>
+                        <Button
+                          type="button"
+                          fullWidth
+                          variant="contained"
+                          color="error"
+                          disabled={bloqueadoHoras}
+                          onClick={() => handleZerarHoras(false)}
+                        >
+                          {zerandoHoras ? "Zerando..." : "Zerar Horas de Todos"}
                         </Button>
                       </Grid>
                     </Grid>
