@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Card from "@mui/material/Card";
 import Button from "@mui/material/Button";
 import Typography from "@mui/material/Typography";
@@ -21,6 +21,7 @@ const SEDE_LAT = -21.533;
 const SEDE_LNG = -42.635;
 const RAIO_PERMITIDO_METROS = 150;
 const ALERTA_PRECISAO_METROS = 80;
+const COLD_START_DELAY_MS = 3500;
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const R = 6371e3;
@@ -113,10 +114,34 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [acaoId, setAcaoId] = useState(null);
   const [etapaAcao, setEtapaAcao] = useState(""); // "gps" | "api" | ""
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
+  const coldStartTimerRef = useRef(null);
+
+  const limparColdStartTimer = useCallback(() => {
+    if (coldStartTimerRef.current) {
+      clearTimeout(coldStartTimerRef.current);
+      coldStartTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      limparColdStartTimer();
+    };
+  }, [limparColdStartTimer]);
 
   const mostrarAlerta = useCallback((severity, message) => {
     setAlerta({ open: true, severity, message });
   }, []);
+
+  const agendarAvisoColdStart = useCallback(() => {
+    limparColdStartTimer();
+    coldStartTimerRef.current = setTimeout(() => {
+      mostrarAlerta(
+        "info",
+        "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
+      );
+    }, COLD_START_DELAY_MS);
+  }, [limparColdStartTimer, mostrarAlerta]);
 
   const fecharAlerta = () => {
     setAlerta((prev) => ({ ...prev, open: false }));
@@ -124,16 +149,20 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
 
   const fetchData = useCallback(async () => {
     setCarregando(true);
+    agendarAvisoColdStart();
     try {
       const response = await axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 });
+      limparColdStartTimer();
       setUserData(Array.isArray(response.data) ? response.data : []);
     } catch (error) {
+      limparColdStartTimer();
       console.error("Erro ao buscar dados da API:", error);
       mostrarAlerta("error", "Não foi possível atualizar a lista de pontos abertos.");
     } finally {
+      limparColdStartTimer();
       setCarregando(false);
     }
-  }, [mostrarAlerta]);
+  }, [agendarAvisoColdStart, limparColdStartTimer, mostrarAlerta]);
 
   useEffect(() => {
     fetchData();
@@ -172,7 +201,9 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       }
 
       setEtapaAcao("api");
+      agendarAvisoColdStart();
       const res = await axios.post(`${API_URL}/marcar-saida`, { Id }, { timeout: 15000 });
+      limparColdStartTimer();
 
       if (res.data === "Informações incorretas") {
         await fetchData();
@@ -194,6 +225,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
           : "";
       mostrarAlerta("success", `Saída registrada e horas atualizadas com sucesso!${avisoPrecisaoBaixa}`);
     } catch (err) {
+      limparColdStartTimer();
       if (err && typeof err.code === "number") {
         mostrarAlerta("error", obterMensagemErroGeolocalizacao(err));
       } else {
@@ -206,6 +238,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         mostrarAlerta("error", msgServidor);
       }
     } finally {
+      limparColdStartTimer();
       setAcaoId(null);
       setEtapaAcao("");
     }
