@@ -1501,6 +1501,217 @@ app.post('/admin/remover-ferias', authLimiter, (req, res) => {
     });
 });
 
+app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha } = req.body;
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+        const sql = `
+            SELECT Id, Nome, Email, Cargo, horas, esta_na_sede, isAdmin, primeiro_login
+            FROM Usuario
+            ORDER BY Nome ASC
+        `;
+        db.query(sql, (err, rows) => {
+            if (err) {
+                console.error('Erro ao listar usuários:', err);
+                return res.status(500).json({ message: 'Erro ao buscar usuários.' });
+            }
+            return res.json({ usuarios: rows || [] });
+        });
+    });
+});
+
+app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, nome, email, cargo, senha, isAdmin = 0, primeiroLogin = 1 } = req.body;
+
+    const nomeLimpo = String(nome || '').trim();
+    const emailLimpo = String(email || '').trim().toLowerCase();
+    const cargoLimpo = String(cargo || '').trim();
+    const senhaTexto = String(senha || '123456').trim();
+
+    if (!nomeLimpo || !emailLimpo || !cargoLimpo) {
+        return res.status(400).json({ message: 'Preencha Nome, E-mail e Cargo.' });
+    }
+
+    if (senhaTexto.length < 6) {
+        return res.status(400).json({ message: 'A senha inicial deve ter pelo menos 6 caracteres.' });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+        db.query(
+            'SELECT Id FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1',
+            [emailLimpo],
+            (chkErr, existing) => {
+                if (chkErr) return res.status(500).json({ message: 'Erro ao verificar e-mail duplicado.' });
+                if (existing && existing.length > 0) {
+                    return res.status(409).json({ message: 'Já existe um usuário cadastrado com este e-mail.' });
+                }
+
+                const senhaHash = bcrypt.hashSync(senhaTexto, 10);
+                const adminFlag = Number(isAdmin) === 1 ? 1 : 0;
+                const primeiroLoginFlag = Number(primeiroLogin) === 1 ? 1 : 0;
+
+                const sqlInsert = `
+                    INSERT INTO Usuario (Nome, Email, Cargo, Senha, horas, esta_na_sede, isAdmin, primeiro_login)
+                    VALUES (?, ?, ?, ?, '00:00:00', 0, ?, ?)
+                `;
+
+                db.query(
+                    sqlInsert,
+                    [nomeLimpo, emailLimpo, cargoLimpo, senhaHash, adminFlag, primeiroLoginFlag],
+                    (insErr, result) => {
+                        if (insErr) {
+                            console.error('Erro ao criar usuário:', insErr);
+                            return res.status(500).json({ message: 'Erro ao cadastrar usuário.' });
+                        }
+                        registrarAuditoriaAdmin(
+                            admin,
+                            'CRIAR_USUARIO',
+                            `novoId=${result.insertId}, email=${emailLimpo}, isAdmin=${adminFlag}`
+                        );
+                        return res.status(201).json({
+                            message: `Usuário "${nomeLimpo}" cadastrado com sucesso.`,
+                            id: result.insertId,
+                        });
+                    }
+                );
+            }
+        );
+    });
+});
+
+app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, usuarioId, nome, email, cargo, senha, isAdmin, primeiroLogin } = req.body;
+
+    const idLimpo = Number(usuarioId);
+    const nomeLimpo = String(nome || '').trim();
+    const emailLimpo = String(email || '').trim().toLowerCase();
+    const cargoLimpo = String(cargo || '').trim();
+
+    if (!idLimpo || !nomeLimpo || !emailLimpo || !cargoLimpo) {
+        return res.status(400).json({ message: 'Informe usuarioId, Nome, E-mail e Cargo válidos.' });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+        db.query(
+            'SELECT Id FROM Usuario WHERE LOWER(TRIM(Email)) = ? AND Id <> ? LIMIT 1',
+            [emailLimpo, idLimpo],
+            (chkErr, dup) => {
+                if (chkErr) return res.status(500).json({ message: 'Erro ao validar e-mail do usuário.' });
+                if (dup && dup.length > 0) {
+                    return res.status(409).json({ message: 'Este e-mail já está em uso por outro usuário.' });
+                }
+
+                const adminFlag = Number(isAdmin) === 1 ? 1 : 0;
+                const primeiroLoginFlag = Number(primeiroLogin) === 1 ? 1 : 0;
+
+                let sqlUpdate = `
+                    UPDATE Usuario
+                    SET Nome = ?, Email = ?, Cargo = ?, isAdmin = ?, primeiro_login = ?
+                    WHERE Id = ?
+                `;
+                let params = [nomeLimpo, emailLimpo, cargoLimpo, adminFlag, primeiroLoginFlag, idLimpo];
+
+                if (senha && String(senha).trim().length > 0) {
+                    const senhaTexto = String(senha).trim();
+                    if (senhaTexto.length < 6) {
+                        return res.status(400).json({ message: 'A nova senha deve ter pelo menos 6 caracteres.' });
+                    }
+                    const senhaHash = bcrypt.hashSync(senhaTexto, 10);
+                    sqlUpdate = `
+                        UPDATE Usuario
+                        SET Nome = ?, Email = ?, Cargo = ?, Senha = ?, isAdmin = ?, primeiro_login = ?
+                        WHERE Id = ?
+                    `;
+                    params = [nomeLimpo, emailLimpo, cargoLimpo, senhaHash, adminFlag, primeiroLoginFlag, idLimpo];
+                }
+
+                db.query(sqlUpdate, params, (upErr, result) => {
+                    if (upErr) {
+                        console.error('Erro ao editar usuário:', upErr);
+                        return res.status(500).json({ message: 'Erro ao atualizar dados do usuário.' });
+                    }
+                    if (!result || result.affectedRows === 0) {
+                        return res.status(404).json({ message: 'Usuário não encontrado.' });
+                    }
+                    registrarAuditoriaAdmin(
+                        admin,
+                        'EDITAR_USUARIO',
+                        `usuarioId=${idLimpo}, email=${emailLimpo}, isAdmin=${adminFlag}, senhaAlterada=${Boolean(senha && String(senha).trim())}`
+                    );
+                    return res.json({ message: `Dados de "${nomeLimpo}" atualizados com sucesso.` });
+                });
+            }
+        );
+    });
+});
+
+app.post('/admin/usuarios/excluir', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, usuarioId } = req.body;
+    const idLimpo = Number(usuarioId);
+
+    if (!idLimpo) {
+        return res.status(400).json({ message: 'Informe o ID do usuário para exclusão.' });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+        if (Number(admin.Id) === idLimpo) {
+            return res.status(400).json({ message: 'Você não pode excluir o próprio usuário administrador em uso.' });
+        }
+
+        db.query('SELECT Id, Nome, Email FROM Usuario WHERE Id = ? LIMIT 1', [idLimpo], (selErr, rows) => {
+            if (selErr) return res.status(500).json({ message: 'Erro ao localizar usuário.' });
+            if (!rows || rows.length === 0) {
+                return res.status(404).json({ message: 'Usuário não encontrado.' });
+            }
+
+            const alvo = rows[0];
+
+            db.query('DELETE FROM Horarios WHERE IdUsuario = ?', [idLimpo], (delHorErr) => {
+                if (delHorErr) {
+                    console.error('Erro ao remover horários do usuário antes de excluir:', delHorErr);
+                    return res.status(500).json({ message: 'Erro ao limpar registros de ponto do usuário.' });
+                }
+
+                db.query('DELETE FROM PeriodosFerias WHERE IdUsuario = ?', [idLimpo], (delFerErr) => {
+                    if (delFerErr) {
+                        console.error('Erro ao remover férias individuais do usuário:', delFerErr);
+                        return res.status(500).json({ message: 'Erro ao limpar férias do usuário.' });
+                    }
+
+                    db.query('DELETE FROM Usuario WHERE Id = ?', [idLimpo], (delUsrErr, delRes) => {
+                        if (delUsrErr) {
+                            console.error('Erro ao excluir usuário:', delUsrErr);
+                            return res.status(500).json({ message: 'Erro ao excluir usuário.' });
+                        }
+                        if (!delRes || delRes.affectedRows === 0) {
+                            return res.status(404).json({ message: 'Usuário não encontrado.' });
+                        }
+
+                        registrarAuditoriaAdmin(
+                            admin,
+                            'EXCLUIR_USUARIO',
+                            `usuarioId=${idLimpo}, nome=${alvo.Nome}, email=${alvo.Email}`
+                        );
+                        return res.json({ message: `Usuário "${alvo.Nome}" excluído com sucesso.` });
+                    });
+                });
+            });
+        });
+    });
+});
+
 app.listen(PORT, () => {
     console.log(`Servidor rodando na porta ${PORT}...`);
 });
