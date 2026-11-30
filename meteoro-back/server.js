@@ -101,6 +101,34 @@ process.on('unhandledRejection', (reason) => {
     console.error('Promise rejeitada sem tratamento:', reason);
 });
 
+function parseIdPositivo(valor) {
+    if (valor === null || valor === undefined || valor === '') return null;
+    const num = Number(valor);
+    if (!Number.isInteger(num) || num <= 0) return null;
+    return num;
+}
+
+function normalizarEmail(email) {
+    return String(email || '').trim().toLowerCase();
+}
+
+function validarFormatoHoraHHMMSS(valor) {
+    const texto = String(valor || '').trim();
+    const match = /^(\d{1,4}):([0-5]\d):([0-5]\d)$/.exec(texto);
+    if (!match) return null;
+    const h = String(Number(match[1])).padStart(2, '0');
+    return `${h}:${match[2]}:${match[3]}`;
+}
+
+function calcularDiferencaHHMMSS(inicio, fim, maxHoras = 12) {
+    const tInicio = new Date(inicio).getTime();
+    const tFim = new Date(fim).getTime();
+    if (Number.isNaN(tInicio) || Number.isNaN(tFim)) return '00:00:00';
+    const maxMillis = maxHoras * 60 * 60 * 1000;
+    const diffSegundos = Math.floor(Math.min(Math.max(tFim - tInicio, 0), maxMillis) / 1000);
+    return formatarSegundosParaHHMMSS(diffSegundos);
+}
+
 // Horário comercial: Segunda a Sexta, 07:00 às 19:00 (America/Sao_Paulo)
 function obterAgoraBrasilia() {
     const agoraUtc = new Date();
@@ -203,7 +231,7 @@ function formatarSegundosParaHHMMSS(totalSegundos) {
 }
 
 function autenticarAdmin(adminEmail, adminSenha, callback) {
-    const emailLimpo = String(adminEmail || '').trim().toLowerCase();
+    const emailLimpo = normalizarEmail(adminEmail);
     const senhaTexto = String(adminSenha || '');
 
     if (!emailLimpo || !senhaTexto) {
@@ -410,7 +438,6 @@ async function verificarENotificarMetasSemanais(callback) {
 
         for (const membro of elegiveis) {
             try {
-                // Trava atômica por semana para não enviar duas vezes
                 const lockResult = await new Promise((resolve, reject) => {
                     const sqlLock = `
                         UPDATE Usuario
@@ -794,7 +821,6 @@ function limparPontosExpirados(callback) {
 
         for (const item of registros) {
             try {
-                // Trava atômica: só prossegue se este registro ainda não foi encerrado/notificado
                 const updateResult = await new Promise((resolve, reject) => {
                     const sqlFechar = `
                         UPDATE Horarios h
@@ -846,11 +872,6 @@ app.get('/health', (req, res) => {
             console.error('Healthcheck falhou no banco:', err.code || err.message);
             return res.status(500).json({ status: 'error', db: 'disconnected' });
         }
-        // Aproveita o pulso do UptimeRobot (a cada 5 min) para:
-        // 1) encerrar pontos esquecidos após 19h
-        // 2) notificar membros que atingiram a meta semanal
-        // 3) na sexta a partir das 19:05, enviar aviso individual aos pendentes e relatório consolidado para gp@encautech.com
-        // 4) no domingo a partir das 23:50, zerar todas as horas no banco e limpar registros com mais de 15 dias
         limparPontosExpirados(() => {
             verificarENotificarMetasSemanais(() => {
                 verificarEEnviarAvisosPendenciaSexta(() => {
@@ -865,12 +886,10 @@ app.get('/health', (req, res) => {
 });
 
 app.post('/esqueci-senha', emailLimiter, (req, res) => {
-    const { email } = req.body;
-    if (!email) {
+    const emailLimpo = normalizarEmail(req.body?.email);
+    if (!emailLimpo) {
         return res.status(400).json({ message: 'Informe o e-mail.' });
     }
-
-    const emailLimpo = String(email).trim().toLowerCase();
 
     db.query(
         'SELECT Id, Nome, Email FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1',
@@ -931,7 +950,7 @@ app.post('/esqueci-senha', emailLimiter, (req, res) => {
 });
 
 app.post('/redefinir-senha', authLimiter, (req, res) => {
-    const { email, codigo, novaSenha } = req.body;
+    const { email, codigo, novaSenha } = req.body || {};
 
     if (!email || !codigo || !novaSenha) {
         return res.status(400).json({ message: 'Preencha e-mail, código e nova senha.' });
@@ -947,7 +966,7 @@ app.post('/redefinir-senha', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'Escolha uma senha diferente da senha padrão inicial.' });
     }
 
-    const emailLimpo = String(email).trim().toLowerCase();
+    const emailLimpo = normalizarEmail(email);
     const codigoLimpo = String(codigo).trim();
 
     db.query(
@@ -990,8 +1009,8 @@ app.post('/redefinir-senha', authLimiter, (req, res) => {
 });
 
 app.post('/login', authLimiter, (req, res) => {
-    const { email, senha } = req.body;
-    const emailNormalizado = String(email || '').trim().toLowerCase();
+    const emailNormalizado = normalizarEmail(req.body?.email);
+    const senha = req.body?.senha;
 
     if (!emailNormalizado || !senha) {
         return res.json('Informações incorretas');
@@ -1003,7 +1022,7 @@ app.post('/login', authLimiter, (req, res) => {
         db.query(sql, [emailNormalizado], (err, data) => {
             if (err) return res.status(500).json({ message: 'Erro no Login', error: err });
 
-            if (data.length > 0 && data[0].esta_na_sede == 1) {
+            if (data.length > 0 && Number(data[0].esta_na_sede) === 1) {
                 const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
                 if (senhaValida) {
                     return res.json('Login Efetuado');
@@ -1015,8 +1034,8 @@ app.post('/login', authLimiter, (req, res) => {
 });
 
 app.post('/marcar-presenca', authLimiter, (req, res) => {
-    const { email, senha } = req.body;
-    const emailNormalizado = String(email || '').trim().toLowerCase();
+    const emailNormalizado = normalizarEmail(req.body?.email);
+    const senha = req.body?.senha;
 
     if (!emailNormalizado || !senha) {
         return res.json('Informações incorretas');
@@ -1029,8 +1048,6 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
     }
 
     limparPontosExpirados(() => {
-        const sqlInsert = 'INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())';
-        const sqlUpdatePresente = 'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ?';
         const sqlSelectUser = 'SELECT Id, Senha, esta_na_sede, horas, primeiro_login FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
 
         db.query(sqlSelectUser, [emailNormalizado], (err, data) => {
@@ -1039,10 +1056,11 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
             }
 
             if (data.length > 0) {
-                const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
+                const user = data[0];
+                const senhaValida = bcrypt.compareSync(String(senha), String(user.Senha || ''));
 
                 if (senhaValida) {
-                    if (Number(data[0].primeiro_login) === 1) {
+                    if (Number(user.primeiro_login) === 1) {
                         return res.status(428).json({
                             primeiroLogin: true,
                             requiresPasswordChange: true,
@@ -1050,24 +1068,35 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
                         });
                     }
 
-                    if (data[0].esta_na_sede != 1) {
+                    if (Number(user.esta_na_sede) !== 1) {
                         const usuarioSeguro = [{
-                            Id: data[0].Id,
-                            esta_na_sede: data[0].esta_na_sede,
-                            horas: data[0].horas
+                            Id: user.Id,
+                            esta_na_sede: 1,
+                            horas: user.horas
                         }];
 
-                        db.query(sqlUpdatePresente, [data[0].Id], (upErr) => {
-                            if (upErr) {
-                                return res.status(500).json({ message: 'Erro ao Atualizar Presenca do Usuario', error: upErr });
-                            }
-                            db.query(sqlInsert, [data[0].Id], (insertErr) => {
-                                if (insertErr) {
-                                    return res.status(500).json({ message: 'Erro ao Inserir nova Entrada em Horarios', error: insertErr });
+                        // Atualização condicional evita abertura dupla em cliques simultâneos
+                        db.query(
+                            'UPDATE Usuario SET esta_na_sede = 1 WHERE Id = ? AND esta_na_sede <> 1',
+                            [user.Id],
+                            (upErr, upRes) => {
+                                if (upErr) {
+                                    return res.status(500).json({ message: 'Erro ao Atualizar Presenca do Usuario', error: upErr });
                                 }
-                                return res.json(usuarioSeguro);
-                            });
-                        });
+                                if (!upRes || upRes.affectedRows === 0) {
+                                    return res.json('Informações incorretas');
+                                }
+
+                                db.query('INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())', [user.Id], (insertErr) => {
+                                    if (insertErr) {
+                                        console.error('Erro ao inserir entrada após marcar presença; revertendo esta_na_sede:', insertErr);
+                                        db.query('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [user.Id], () => {});
+                                        return res.status(500).json({ message: 'Erro ao Inserir nova Entrada em Horarios', error: insertErr });
+                                    }
+                                    return res.json(usuarioSeguro);
+                                });
+                            }
+                        );
                         return;
                     }
                 }
@@ -1079,63 +1108,73 @@ app.post('/marcar-presenca', authLimiter, (req, res) => {
 });
 
 app.post('/marcar-saida', (req, res) => {
-    const { Id } = req.body;
+    const idLimpo = parseIdPositivo(req.body?.Id);
+    if (!idLimpo) {
+        return res.json('Informações incorretas');
+    }
 
     limparPontosExpirados(() => {
-        const sqlUpdateSaida = 'UPDATE Horarios SET Saida = NOW() WHERE isnull(Saida) AND IdUsuario = ?';
-        const sqlUpdatePresente = 'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?';
-        const sqlSelectUser = 'SELECT Id, esta_na_sede FROM Usuario WHERE Id = ?';
-        const sqlSelectHora = 'SELECT Id, Entrada FROM Horarios WHERE isnull(Saida) AND IdUsuario = ?';
-        const sqlSelectHoraSaida = 'SELECT Saida FROM Horarios WHERE Id = ?';
-
-        db.query(sqlSelectUser, [Id], (err, data) => {
+        db.query('SELECT Id, esta_na_sede FROM Usuario WHERE Id = ? LIMIT 1', [idLimpo], (err, data) => {
             if (err) {
                 return res.status(500).json({ message: 'Erro no Login', error: err });
             }
-            if (data.length > 0 && data[0].esta_na_sede != 0) {
-                db.query(sqlSelectHora, [data[0].Id], (slHErr, slHora) => {
+            if (!data || data.length === 0 || Number(data[0].esta_na_sede) === 0) {
+                return res.json('Informações incorretas');
+            }
+
+            db.query(
+                'SELECT Id, Entrada FROM Horarios WHERE Saida IS NULL AND IdUsuario = ? ORDER BY Id DESC LIMIT 1',
+                [idLimpo],
+                (slHErr, slHora) => {
                     if (slHErr) {
                         return res.status(500).json({ message: 'Erro no Select Horario', error: slHErr });
                     }
                     if (!slHora || slHora.length === 0) {
+                        db.query('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idLimpo], () => {});
                         return res.status(400).json({ message: 'Registro de entrada em aberto não encontrado' });
                     }
 
-                    const entrada = new Date(slHora[0].Entrada);
+                    const horarioAberto = slHora[0];
 
-                    db.query(sqlUpdateSaida, [data[0].Id], (upSErr) => {
-                        if (upSErr) {
-                            return res.status(500).json({ message: 'Erro no Update Saida', error: upSErr });
-                        }
-                        db.query(sqlSelectHoraSaida, [slHora[0].Id], (slHSErr, slHSaida) => {
-                            if (slHSErr) {
-                                return res.status(500).json({ message: 'Erro na consulta do Select Saida Horarios', error: slHSErr });
+                    // Trava no registro específico em aberto para impedir dupla contagem de horas
+                    db.query(
+                        'UPDATE Horarios SET Saida = NOW() WHERE Id = ? AND Saida IS NULL',
+                        [horarioAberto.Id],
+                        (upSErr, upSRes) => {
+                            if (upSErr) {
+                                return res.status(500).json({ message: 'Erro no Update Saida', error: upSErr });
+                            }
+                            if (!upSRes || upSRes.affectedRows === 0) {
+                                return res.json('Informações incorretas');
                             }
 
-                            const saida = new Date(slHSaida[0].Saida);
-                            const maxMillis = 12 * 60 * 60 * 1000;
-                            const diffMillis = Math.min(Math.max(saida - entrada, 0), maxMillis);
-
-                            const diffHoras = diffMillis / (1000 * 60 * 60);
-                            const horas = Math.floor(diffHoras);
-                            const minutos = Math.floor((diffHoras - horas) * 60);
-                            const segundos = Math.floor(((diffHoras - horas) * 60 - minutos) * 60);
-
-                            const horaFormatada = `${String(horas).padStart(2, '0')}:${String(minutos).padStart(2, '0')}:${String(segundos).padStart(2, '0')}`;
-
-                            db.query(sqlUpdatePresente, [horaFormatada, data[0].Id], (upErr) => {
-                                if (upErr) {
-                                    return res.status(500).json({ message: 'Erro no Update Presenca no Usuario', error: upErr });
+                            db.query('SELECT Saida FROM Horarios WHERE Id = ? LIMIT 1', [horarioAberto.Id], (slHSErr, slHSaida) => {
+                                if (slHSErr) {
+                                    return res.status(500).json({ message: 'Erro na consulta do Select Saida Horarios', error: slHSErr });
                                 }
-                                verificarENotificarMetasSemanais();
-                                return res.json('Saida marcada com sucesso');
+
+                                const horaFormatada = calcularDiferencaHHMMSS(
+                                    horarioAberto.Entrada,
+                                    slHSaida?.[0]?.Saida || new Date(),
+                                    12
+                                );
+
+                                db.query(
+                                    'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?',
+                                    [horaFormatada, idLimpo],
+                                    (upErr) => {
+                                        if (upErr) {
+                                            return res.status(500).json({ message: 'Erro no Update Presenca no Usuario', error: upErr });
+                                        }
+                                        verificarENotificarMetasSemanais();
+                                        return res.json('Saida marcada com sucesso');
+                                    }
+                                );
                             });
-                        });
-                    });
-                });
-            } else {
-                return res.json('Informações incorretas');
-            }
+                        }
+                    );
+                }
+            );
         });
     });
 });
@@ -1161,7 +1200,7 @@ app.get('/ranking-membros', (req, res) => {
 });
 
 app.post('/admin/resumo-dia', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha } = req.body;
+    const { adminEmail, adminSenha } = req.body || {};
 
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
         if (authErr) {
@@ -1200,10 +1239,11 @@ app.post('/admin/resumo-dia', authLimiter, (req, res) => {
 });
 
 app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId, contabilizarHoras = false } = req.body;
+    const { adminEmail, adminSenha, usuarioId, contabilizarHoras = false } = req.body || {};
+    const idUsuarioLimpo = parseIdPositivo(usuarioId);
 
-    if (!usuarioId) {
-        return res.status(400).json({ message: 'Informe o ID do membro (usuarioId).' });
+    if (!idUsuarioLimpo) {
+        return res.status(400).json({ message: 'Informe um ID válido do membro (usuarioId).' });
     }
 
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
@@ -1215,51 +1255,43 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
         }
 
         const sqlAberto = 'SELECT Id, Entrada FROM Horarios WHERE IdUsuario = ? AND Saida IS NULL ORDER BY Id DESC LIMIT 1';
-        db.query(sqlAberto, [usuarioId], (slErr, horarios) => {
+        db.query(sqlAberto, [idUsuarioLimpo], (slErr, horarios) => {
             if (slErr) {
                 return res.status(500).json({ message: 'Erro ao consultar ponto aberto.' });
             }
 
             if (!horarios || horarios.length === 0) {
-                db.query('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [usuarioId], (upUserErr) => {
+                db.query('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idUsuarioLimpo], (upUserErr) => {
                     if (upUserErr) {
                         return res.status(500).json({ message: 'Erro ao liberar status do membro.' });
                     }
-                    registrarAuditoriaAdmin(admin, 'FECHAR_PONTO_SEM_ABERTO', `usuarioId=${usuarioId}`);
+                    registrarAuditoriaAdmin(admin, 'FECHAR_PONTO_SEM_ABERTO', `usuarioId=${idUsuarioLimpo}`);
                     return res.json({ message: 'Nenhum horário aberto encontrado; status esta_na_sede ajustado para 0.' });
                 });
                 return;
             }
 
             const horario = horarios[0];
-            const entrada = new Date(horario.Entrada);
             const agora = new Date();
-
-            let acrescimoFormatado = '00:00:00';
-            if (contabilizarHoras) {
-                const maxMillis = 12 * 60 * 60 * 1000;
-                const diffMillis = Math.min(Math.max(agora - entrada, 0), maxMillis);
-                const diffHoras = diffMillis / (1000 * 60 * 60);
-                const h = Math.floor(diffHoras);
-                const m = Math.floor((diffHoras - h) * 60);
-                const s = Math.floor(((diffHoras - h) * 60 - m) * 60);
-                acrescimoFormatado = `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-            }
-
-            const saidaDestino = contabilizarHoras ? agora : entrada;
+            const deveContabilizar = Boolean(contabilizarHoras);
+            const acrescimoFormatado = deveContabilizar ? calcularDiferencaHHMMSS(horario.Entrada, agora, 12) : '00:00:00';
+            const saidaDestino = deveContabilizar ? agora : horario.Entrada;
 
             db.query(
                 'UPDATE Horarios SET Saida = ? WHERE Id = ? AND Saida IS NULL',
                 [saidaDestino, horario.Id],
-                (upHErr) => {
+                (upHErr, upHRes) => {
                     if (upHErr) {
                         return res.status(500).json({ message: 'Erro ao encerrar registro em Horarios.' });
                     }
+                    if (!upHRes || upHRes.affectedRows === 0) {
+                        return res.status(409).json({ message: 'Este ponto já havia sido encerrado.' });
+                    }
 
-                    const sqlAtualizaUsuario = contabilizarHoras
+                    const sqlAtualizaUsuario = deveContabilizar
                         ? 'UPDATE Usuario SET esta_na_sede = 0, horas = ADDTIME(horas, ?) WHERE Id = ?'
                         : 'UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?';
-                    const paramsUsuario = contabilizarHoras ? [acrescimoFormatado, usuarioId] : [usuarioId];
+                    const paramsUsuario = deveContabilizar ? [acrescimoFormatado, idUsuarioLimpo] : [idUsuarioLimpo];
 
                     db.query(sqlAtualizaUsuario, paramsUsuario, (upUErr) => {
                         if (upUErr) {
@@ -1268,10 +1300,10 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
                         registrarAuditoriaAdmin(
                             admin,
                             'FECHAR_PONTO',
-                            `usuarioId=${usuarioId}, contabilizarHoras=${Boolean(contabilizarHoras)}, acrescimo=${acrescimoFormatado}`
+                            `usuarioId=${idUsuarioLimpo}, contabilizarHoras=${deveContabilizar}, acrescimo=${acrescimoFormatado}`
                         );
                         return res.json({
-                            message: contabilizarHoras
+                            message: deveContabilizar
                                 ? `Ponto encerrado e +${acrescimoFormatado} contabilizados.`
                                 : 'Ponto encerrado sem adicionar horas ao ranking.',
                         });
@@ -1283,13 +1315,18 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
 });
 
 app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId, horas, modo = 'definir' } = req.body;
-    const regexHora = /^\d{2,4}:\d{2}:\d{2}$/;
+    const { adminEmail, adminSenha, usuarioId, horas, modo = 'definir' } = req.body || {};
+    const idUsuarioLimpo = parseIdPositivo(usuarioId);
+    const horaNormalizada = validarFormatoHoraHHMMSS(horas);
 
-    if (!usuarioId || !regexHora.test(String(horas || '').trim())) {
+    if (!idUsuarioLimpo || !horaNormalizada) {
         return res.status(400).json({
-            message: 'Informe usuarioId e horas válidas no formato HH:MM:SS (ex.: 04:30:00).',
+            message: 'Informe usuarioId válido e horas no formato HH:MM:SS (ex.: 04:30:00).',
         });
+    }
+
+    if (modo !== 'definir' && modo !== 'somar') {
+        return res.status(400).json({ message: 'Modo inválido. Use "definir" ou "somar".' });
     }
 
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
@@ -1300,32 +1337,31 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
             return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
         }
 
-        const valorLimpo = String(horas).trim();
         const sql =
             modo === 'somar'
                 ? 'UPDATE Usuario SET horas = ADDTIME(horas, ?) WHERE Id = ?'
                 : 'UPDATE Usuario SET horas = ? WHERE Id = ?';
 
-        db.query(sql, [valorLimpo, usuarioId], (err, result) => {
+        db.query(sql, [horaNormalizada, idUsuarioLimpo], (err, result) => {
             if (err) {
                 return res.status(500).json({ message: 'Erro ao ajustar horas do membro.' });
             }
             if (!result || result.affectedRows === 0) {
                 return res.status(404).json({ message: 'Membro não encontrado.' });
             }
-            registrarAuditoriaAdmin(admin, 'AJUSTAR_HORAS', `usuarioId=${usuarioId}, modo=${modo}, horas=${valorLimpo}`);
+            registrarAuditoriaAdmin(admin, 'AJUSTAR_HORAS', `usuarioId=${idUsuarioLimpo}, modo=${modo}, horas=${horaNormalizada}`);
             return res.json({
                 message:
                     modo === 'somar'
-                        ? `Adicionado +${valorLimpo} ao total de horas do membro.`
-                        : `Total de horas do membro definido para ${valorLimpo}.`,
+                        ? `Adicionado +${horaNormalizada} ao total de horas do membro.`
+                        : `Total de horas do membro definido para ${horaNormalizada}.`,
             });
         });
     });
 });
 
 app.post('/admin/zerar-horas', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId } = req.body;
+    const { adminEmail, adminSenha, usuarioId } = req.body || {};
 
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
         if (authErr) {
@@ -1335,7 +1371,11 @@ app.post('/admin/zerar-horas', authLimiter, (req, res) => {
             return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
         }
 
-        const idLimpo = usuarioId ? Number(usuarioId) : null;
+        const idLimpo = usuarioId ? parseIdPositivo(usuarioId) : null;
+        if (usuarioId && !idLimpo) {
+            return res.status(400).json({ message: 'ID de membro inválido.' });
+        }
+
         const sql = idLimpo
             ? "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW() WHERE Id = ?"
             : "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()";
@@ -1378,7 +1418,7 @@ app.post('/admin/zerar-horas', authLimiter, (req, res) => {
 });
 
 app.post('/admin/configurar-semana', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, semanaInicio, metaHoras, motivo } = req.body;
+    const { adminEmail, adminSenha, semanaInicio, metaHoras, motivo } = req.body || {};
     const metasPermitidas = [0, 1, 2, 3, 4];
     const metaNumero = Number(metaHoras);
 
@@ -1414,7 +1454,7 @@ app.post('/admin/configurar-semana', authLimiter, (req, res) => {
 });
 
 app.post('/admin/ferias', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId, dataInicio, dataFim, descricao } = req.body;
+    const { adminEmail, adminSenha, usuarioId, dataInicio, dataFim, descricao } = req.body || {};
 
     if (!dataInicio || !dataFim || !/^\d{4}-\d{2}-\d{2}$/.test(dataInicio) || !/^\d{4}-\d{2}-\d{2}$/.test(dataFim)) {
         return res.status(400).json({ message: 'Informe dataInicio e dataFim válidas (YYYY-MM-DD).' });
@@ -1424,11 +1464,15 @@ app.post('/admin/ferias', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'A data final não pode ser anterior à data inicial.' });
     }
 
+    const idUsuarioLimpo = usuarioId ? parseIdPositivo(usuarioId) : null;
+    if (usuarioId && !idUsuarioLimpo) {
+        return res.status(400).json({ message: 'ID de membro inválido para férias.' });
+    }
+
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
-        const idUsuarioLimpo = usuarioId ? Number(usuarioId) : null;
         const sql = 'INSERT INTO PeriodosFerias (IdUsuario, data_inicio, data_fim, descricao) VALUES (?, ?, ?, ?)';
 
         db.query(
@@ -1455,7 +1499,7 @@ app.post('/admin/ferias', authLimiter, (req, res) => {
 });
 
 app.post('/admin/listar-configuracoes', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha } = req.body;
+    const { adminEmail, adminSenha } = req.body || {};
 
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
@@ -1483,26 +1527,27 @@ app.post('/admin/listar-configuracoes', authLimiter, (req, res) => {
 });
 
 app.post('/admin/remover-ferias', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, feriasId } = req.body;
+    const { adminEmail, adminSenha, feriasId } = req.body || {};
+    const idFeriasLimpo = parseIdPositivo(feriasId);
 
-    if (!feriasId) {
-        return res.status(400).json({ message: 'Informe o ID do período de férias.' });
+    if (!idFeriasLimpo) {
+        return res.status(400).json({ message: 'Informe um ID válido do período de férias.' });
     }
 
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
-        db.query('DELETE FROM PeriodosFerias WHERE Id = ?', [Number(feriasId)], (err) => {
+        db.query('DELETE FROM PeriodosFerias WHERE Id = ?', [idFeriasLimpo], (err) => {
             if (err) return res.status(500).json({ message: 'Erro ao remover período de férias.' });
-            registrarAuditoriaAdmin(admin, 'REMOVER_FERIAS', `feriasId=${Number(feriasId)}`);
+            registrarAuditoriaAdmin(admin, 'REMOVER_FERIAS', `feriasId=${idFeriasLimpo}`);
             return res.json({ message: 'Período de férias removido com sucesso.' });
         });
     });
 });
 
 app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha } = req.body;
+    const { adminEmail, adminSenha } = req.body || {};
 
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
@@ -1524,10 +1569,10 @@ app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
 });
 
 app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, nome, email, cargo, senha, isAdmin = 0, primeiroLogin = 1 } = req.body;
+    const { adminEmail, adminSenha, nome, email, cargo, senha, isAdmin = 0, primeiroLogin = 1 } = req.body || {};
 
     const nomeLimpo = String(nome || '').trim();
-    const emailLimpo = String(email || '').trim().toLowerCase();
+    const emailLimpo = normalizarEmail(email);
     const cargoLimpo = String(cargo || '').trim();
     const senhaTexto = String(senha || '123456').trim();
 
@@ -1586,11 +1631,11 @@ app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
 });
 
 app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId, nome, email, cargo, senha, isAdmin, primeiroLogin } = req.body;
+    const { adminEmail, adminSenha, usuarioId, nome, email, cargo, senha, isAdmin, primeiroLogin } = req.body || {};
 
-    const idLimpo = Number(usuarioId);
+    const idLimpo = parseIdPositivo(usuarioId);
     const nomeLimpo = String(nome || '').trim();
-    const emailLimpo = String(email || '').trim().toLowerCase();
+    const emailLimpo = normalizarEmail(email);
     const cargoLimpo = String(cargo || '').trim();
 
     if (!idLimpo || !nomeLimpo || !emailLimpo || !cargoLimpo) {
@@ -1655,11 +1700,11 @@ app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
 });
 
 app.post('/admin/usuarios/excluir', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId } = req.body;
-    const idLimpo = Number(usuarioId);
+    const { adminEmail, adminSenha, usuarioId } = req.body || {};
+    const idLimpo = parseIdPositivo(usuarioId);
 
     if (!idLimpo) {
-        return res.status(400).json({ message: 'Informe o ID do usuário para exclusão.' });
+        return res.status(400).json({ message: 'Informe um ID válido do usuário para exclusão.' });
     }
 
     autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
@@ -1712,6 +1757,21 @@ app.post('/admin/usuarios/excluir', authLimiter, (req, res) => {
     });
 });
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
     console.log(`Servidor rodando na porta ${PORT}...`);
 });
+
+function encerrarGraciosamente(sinal) {
+    console.log(`Recebido ${sinal}. Encerrando servidor com segurança...`);
+    server.close(() => {
+        db.end((err) => {
+            if (err) {
+                console.error('Erro ao encerrar pool MySQL:', err.code || err.message);
+            }
+            process.exit(0);
+        });
+    });
+}
+
+process.on('SIGTERM', () => encerrarGraciosamente('SIGTERM'));
+process.on('SIGINT', () => encerrarGraciosamente('SIGINT'));
