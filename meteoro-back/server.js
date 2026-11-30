@@ -725,11 +725,25 @@ function verificarEResetarHorasDomingo(callback) {
                 (upErr) => {
                     if (upErr) {
                         console.error('Erro ao zerar horas no domingo 23:50:', upErr.code || upErr.message);
-                    } else {
-                        console.log(`Horas zeradas automaticamente no domingo às 23:50 (semana ${semanaInicio}).`);
+                        resetDomingoEmAndamento = false;
+                        if (callback) callback();
+                        return;
                     }
-                    resetDomingoEmAndamento = false;
-                    if (callback) callback();
+
+                    db.query(
+                        'DELETE FROM Horarios WHERE Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)',
+                        (delErr, delRes) => {
+                            if (delErr) {
+                                console.error('Erro ao limpar horários antigos no reset de domingo:', delErr.code || delErr.message);
+                            } else {
+                                console.log(
+                                    `Horas zeradas automaticamente no domingo às 23:50 (semana ${semanaInicio}) e ${delRes?.affectedRows || 0} registros com mais de 15 dias removidos.`
+                                );
+                            }
+                            resetDomingoEmAndamento = false;
+                            if (callback) callback();
+                        }
+                    );
                 }
             );
         }
@@ -830,7 +844,7 @@ app.get('/health', (req, res) => {
         // 1) encerrar pontos esquecidos após 19h
         // 2) notificar membros que atingiram a meta semanal
         // 3) na sexta a partir das 19:05, enviar aviso individual aos pendentes e relatório consolidado para gp@encautech.com
-        // 4) no domingo a partir das 23:50, zerar todas as horas no banco
+        // 4) no domingo a partir das 23:50, zerar todas as horas no banco e limpar registros com mais de 15 dias
         limparPontosExpirados(() => {
             verificarENotificarMetasSemanais(() => {
                 verificarEEnviarAvisosPendenciaSexta(() => {
@@ -1322,10 +1336,24 @@ app.post('/admin/zerar-horas', authLimiter, (req, res) => {
             if (idLimpo && (!result || result.affectedRows === 0)) {
                 return res.status(404).json({ message: 'Membro não encontrado.' });
             }
-            return res.json({
-                message: idLimpo
-                    ? 'Horas do membro zeradas com sucesso no banco de dados.'
-                    : 'Horas de todos os membros zeradas com sucesso no banco de dados.',
+
+            const sqlLimpeza = idLimpo
+                ? 'DELETE FROM Horarios WHERE IdUsuario = ? AND Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)'
+                : 'DELETE FROM Horarios WHERE Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)';
+            const paramsLimpeza = idLimpo ? [idLimpo] : [];
+
+            db.query(sqlLimpeza, paramsLimpeza, (delErr, delRes) => {
+                if (delErr) {
+                    console.error('Erro ao limpar horários antigos no reset manual:', delErr);
+                    return res.status(500).json({ message: 'Horas zeradas, mas houve erro ao limpar registros antigos.' });
+                }
+
+                const removidos = delRes?.affectedRows || 0;
+                return res.json({
+                    message: idLimpo
+                        ? `Horas do membro zeradas e ${removidos} registro(s) com mais de 15 dias removido(s) no banco.`
+                        : `Horas de todos os membros zeradas e ${removidos} registro(s) com mais de 15 dias removido(s) no banco.`,
+                });
             });
         });
     });
