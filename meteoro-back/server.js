@@ -824,23 +824,36 @@ async function verificarEResetarHorasDomingo(callback) {
             );
 
             if (!lockRes || lockRes.affectedRows === 0) {
-                return { executado: false, removidos: 0 };
+                return { executado: false, removidos: 0, fechadosAbertos: 0 };
             }
 
-            await queryTx("UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()");
+            const closedRes = await queryTx(
+                'UPDATE Horarios SET Saida = Entrada WHERE Saida IS NULL'
+            );
+            await queryTx(
+                "UPDATE Usuario SET horas = '00:00:00', esta_na_sede = 0, ultimo_reset_horas_em = NOW()"
+            );
             const delRes = await queryTx(
                 'DELETE FROM Horarios WHERE Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)'
             );
 
-            return { executado: true, removidos: delRes?.affectedRows || 0 };
+            return {
+                executado: true,
+                removidos: delRes?.affectedRows || 0,
+                fechadosAbertos: closedRes?.affectedRows || 0,
+            };
         });
 
         if (resTx.executado) {
             console.log(
-                `Horas zeradas automaticamente no domingo às 23:50 (semana ${semanaInicio}) e ${resTx.removidos} registros com mais de 15 dias removidos.`
+                `Horas zeradas automaticamente no domingo às 23:50 (semana ${semanaInicio}), ${resTx.fechadosAbertos} ponto(s) residual(is) encerrado(s) e ${resTx.removidos} registro(s) com mais de 15 dias removido(s).`
             );
         }
-        atualizarEstadoJob('resetDomingo', true, `semana=${semanaInicio}, removidos=${resTx.removidos}`);
+        atualizarEstadoJob(
+            'resetDomingo',
+            true,
+            `semana=${semanaInicio}, fechadosAbertos=${resTx.fechadosAbertos}, removidos=${resTx.removidos}`
+        );
     } catch (txErr) {
         console.error('Erro na transação de reset dominical:', txErr.code || txErr.message);
         atualizarEstadoJob('resetDomingo', false, txErr.code || txErr.message);
@@ -1174,7 +1187,7 @@ app.post('/marcar-presenca', authLimiter, async (req, res) => {
             }
 
             if (Number(user.esta_na_sede) === 1) {
-                return { tipo: 'invalido' };
+                return { tipo: 'ja_em_aberto' };
             }
 
             const upRes = await queryTx(
@@ -1183,7 +1196,7 @@ app.post('/marcar-presenca', authLimiter, async (req, res) => {
             );
 
             if (!upRes || upRes.affectedRows === 0) {
-                return { tipo: 'invalido' };
+                return { tipo: 'ja_em_aberto' };
             }
 
             await queryTx('INSERT INTO Horarios (IdUsuario, Entrada) VALUES (?, NOW())', [user.Id]);
@@ -1203,6 +1216,13 @@ app.post('/marcar-presenca', authLimiter, async (req, res) => {
                 primeiroLogin: true,
                 requiresPasswordChange: true,
                 message: 'Primeiro acesso detectado: troque sua senha antes de registrar presença.',
+            });
+        }
+
+        if (resultado.tipo === 'ja_em_aberto') {
+            return res.status(409).json({
+                jaEmAberto: true,
+                message: 'Você já possui um ponto aberto no momento.',
             });
         }
 
