@@ -8,6 +8,11 @@ import Divider from "@mui/material/Divider";
 import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
 import CircularProgress from "@mui/material/CircularProgress";
+import Dialog from "@mui/material/Dialog";
+import DialogTitle from "@mui/material/DialogTitle";
+import DialogContent from "@mui/material/DialogContent";
+import DialogContentText from "@mui/material/DialogContentText";
+import DialogActions from "@mui/material/DialogActions";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import axios from "axios";
@@ -21,12 +26,13 @@ import {
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 
-// Coordenadas da sede (CEFET-MG Leopoldina) e raio permitido em metros
+// Coordenadas da sede (CEFET-MG Leopoldina), raio permitido e tempo mínimo de ponto
 const SEDE_LAT = -21.533;
 const SEDE_LNG = -42.635;
 const RAIO_PERMITIDO_METROS = 150;
 const ALERTA_PRECISAO_METROS = 80;
 const COLD_START_DELAY_MS = 3500;
+const TEMPO_MINIMO_PONTO_SEGUNDOS = 30 * 60;
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const R = 6371e3;
@@ -88,6 +94,20 @@ function obterPosicaoComFallback() {
   });
 }
 
+function calcularSegundosDesdeEntrada(entrada) {
+  if (!entrada) return null;
+  const tEntrada = new Date(entrada).getTime();
+  if (Number.isNaN(tEntrada)) return null;
+  return Math.max(0, Math.floor((Date.now() - tEntrada) / 1000));
+}
+
+function formatarMinutosSegundos(totalSegundos) {
+  const segs = Math.max(0, Math.floor(Number(totalSegundos) || 0));
+  const minutos = Math.floor(segs / 60);
+  const restoSegundos = segs % 60;
+  return `${String(minutos).padStart(2, "0")}min ${String(restoSegundos).padStart(2, "0")}s`;
+}
+
 const theme = createTheme({
   palette: {
     mode: "light",
@@ -120,6 +140,13 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [encerrandoProprioPonto, setEncerrandoProprioPonto] = useState(false);
   const [etapaAcao, setEtapaAcao] = useState(""); // "gps" | "api" | ""
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
+  const [dialogMinimo, setDialogMinimo] = useState({
+    open: false,
+    idAlvo: null,
+    emailAlvo: "",
+    accuracy: null,
+    segundosDecorridos: 0,
+  });
 
   const coldStartTimerRef = useRef(null);
   const desmontadoRef = useRef(false);
@@ -211,6 +238,93 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     usuarioAtivoId && userData.some((m) => String(m.Id) === String(usuarioAtivoId))
   );
 
+  const enviarSaidaParaApi = useCallback(
+    async ({ idAlvo, emailAlvo, accuracy, descartarHoras = false }) => {
+      setEncerrandoProprioPonto(true);
+      setEtapaAcao("api");
+      agendarAvisoColdStart();
+
+      try {
+        const payloadSaida = {
+          Id: Number(idAlvo),
+          ...(emailAlvo ? { email: emailAlvo } : {}),
+          ...(descartarHoras ? { descartarHoras: true } : {}),
+        };
+
+        const res = await axios.post(
+          `${API_URL}/marcar-saida`,
+          payloadSaida,
+          { timeout: 15000 }
+        );
+        limparColdStartTimer();
+        if (desmontadoRef.current) return;
+
+        if (res.data === "Informações incorretas") {
+          salvarUsuarioAtivoSessao(null);
+          await fetchData();
+          if (onSaidaRegistrada) onSaidaRegistrada();
+          mostrarAlerta("info", "Seu ponto já havia sido encerrado. A lista foi sincronizada.");
+          return;
+        }
+
+        salvarUsuarioAtivoSessao(null);
+        await fetchData();
+        if (onSaidaRegistrada) {
+          onSaidaRegistrada();
+        } else {
+          window.location.reload();
+        }
+
+        const avisoPrecisaoBaixa =
+          typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+            ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
+            : "";
+
+        if (descartarHoras) {
+          mostrarAlerta(
+            "info",
+            `Ponto fechado sem contabilizar horas (tempo inferior a 30 minutos).${avisoPrecisaoBaixa}`
+          );
+        } else {
+          mostrarAlerta(
+            "success",
+            `Seu ponto foi fechado e suas horas foram atualizadas!${avisoPrecisaoBaixa}`
+          );
+        }
+      } catch (err) {
+        limparColdStartTimer();
+        if (desmontadoRef.current) return;
+
+        if (err?.response?.status === 409 && err?.response?.data?.requerConfirmacaoMinimo30Min) {
+          setDialogMinimo({
+            open: true,
+            idAlvo,
+            emailAlvo,
+            accuracy,
+            segundosDecorridos: TEMPO_MINIMO_PONTO_SEGUNDOS - 1,
+          });
+          return;
+        }
+
+        console.error(err);
+        await fetchData();
+        if (desmontadoRef.current) return;
+        const msgServidor =
+          err?.code === "ECONNABORTED"
+            ? "O servidor demorou para responder ao encerrar o ponto. Tente novamente."
+            : err?.response?.data?.message || "Erro ao registrar saída.";
+        mostrarAlerta("error", msgServidor);
+      } finally {
+        limparColdStartTimer();
+        if (!desmontadoRef.current) {
+          setEncerrandoProprioPonto(false);
+          setEtapaAcao("");
+        }
+      }
+    },
+    [agendarAvisoColdStart, fetchData, limparColdStartTimer, mostrarAlerta, onSaidaRegistrada]
+  );
+
   async function handleFecharMeuPonto(event) {
     event.preventDefault();
     const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
@@ -244,44 +358,31 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
           "warning",
           `É necessário estar na sede para fechar o ponto (distância atual: ${Math.round(distancia)}m${detalhePrecisao}).`
         );
+        setEncerrandoProprioPonto(false);
+        setEtapaAcao("");
         return;
       }
 
-      setEtapaAcao("api");
-      agendarAvisoColdStart();
-      const payloadSaida = {
-        Id: Number(idAlvo),
-        ...(emailAlvo ? { email: emailAlvo } : {}),
-      };
-      const res = await axios.post(
-        `${API_URL}/marcar-saida`,
-        payloadSaida,
-        { timeout: 15000 }
-      );
-      limparColdStartTimer();
-      if (desmontadoRef.current) return;
-
-      if (res.data === "Informações incorretas") {
-        salvarUsuarioAtivoSessao(null);
-        await fetchData();
-        if (onSaidaRegistrada) onSaidaRegistrada();
-        mostrarAlerta("info", "Seu ponto já havia sido encerrado. A lista foi sincronizada.");
+      const segundosDecorridos = calcularSegundosDesdeEntrada(membroAtivo?.Entrada);
+      if (segundosDecorridos !== null && segundosDecorridos < TEMPO_MINIMO_PONTO_SEGUNDOS) {
+        setEncerrandoProprioPonto(false);
+        setEtapaAcao("");
+        setDialogMinimo({
+          open: true,
+          idAlvo,
+          emailAlvo,
+          accuracy,
+          segundosDecorridos,
+        });
         return;
       }
 
-      salvarUsuarioAtivoSessao(null);
-      await fetchData();
-      if (onSaidaRegistrada) {
-        onSaidaRegistrada();
-      } else {
-        window.location.reload();
-      }
-
-      const avisoPrecisaoBaixa =
-        typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
-          ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
-          : "";
-      mostrarAlerta("success", `Seu ponto foi fechado e suas horas foram atualizadas!${avisoPrecisaoBaixa}`);
+      await enviarSaidaParaApi({
+        idAlvo,
+        emailAlvo,
+        accuracy,
+        descartarHoras: false,
+      });
     } catch (err) {
       limparColdStartTimer();
       if (desmontadoRef.current) return;
@@ -289,21 +390,32 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         mostrarAlerta("error", obterMensagemErroGeolocalizacao(err));
       } else {
         console.error(err);
-        await fetchData();
-        if (desmontadoRef.current) return;
-        const msgServidor =
-          err?.code === "ECONNABORTED"
-            ? "O servidor demorou para responder ao encerrar o ponto. Tente novamente."
-            : err?.response?.data?.message || "Erro ao registrar saída.";
-        mostrarAlerta("error", msgServidor);
+        mostrarAlerta("error", "Erro ao verificar localização para fechar o ponto.");
       }
-    } finally {
-      limparColdStartTimer();
-      if (!desmontadoRef.current) {
-        setEncerrandoProprioPonto(false);
-        setEtapaAcao("");
-      }
+      setEncerrandoProprioPonto(false);
+      setEtapaAcao("");
     }
+  }
+
+  function handleContinuarPontoAberto() {
+    setDialogMinimo((prev) => ({ ...prev, open: false }));
+    mostrarAlerta(
+      "info",
+      "Ponto mantido em aberto. Complete ao menos 30 minutos para contabilizar as horas."
+    );
+  }
+
+  async function handleConfirmarFecharSemHoras() {
+    const dadosDialog = { ...dialogMinimo };
+    setDialogMinimo((prev) => ({ ...prev, open: false }));
+    if (!dadosDialog.idAlvo) return;
+
+    await enviarSaidaParaApi({
+      idAlvo: dadosDialog.idAlvo,
+      emailAlvo: dadosDialog.emailAlvo,
+      accuracy: dadosDialog.accuracy,
+      descartarHoras: true,
+    });
   }
 
   const rotuloBotaoProprioPonto = !encerrandoProprioPonto
@@ -311,6 +423,11 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     : etapaAcao === "gps"
       ? "Localizando..."
       : "Fechando ponto...";
+
+  const tempoDecorridoTexto = formatarMinutosSegundos(dialogMinimo.segundosDecorridos);
+  const tempoRestanteTexto = formatarMinutosSegundos(
+    Math.max(0, TEMPO_MINIMO_PONTO_SEGUNDOS - dialogMinimo.segundosDecorridos)
+  );
 
   return (
     <ThemeProvider theme={theme}>
@@ -320,6 +437,50 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
             {alerta.message}
           </Alert>
         </Collapse>
+
+        <Dialog
+          open={dialogMinimo.open}
+          onClose={handleContinuarPontoAberto}
+          maxWidth="xs"
+          fullWidth
+        >
+          <DialogTitle sx={{ fontWeight: 700, color: "#4d4b5f" }}>
+            Ponto com menos de 30 minutos
+          </DialogTitle>
+          <DialogContent>
+            <DialogContentText sx={{ color: "#333" }}>
+              Seu ponto está aberto há <strong>{tempoDecorridoTexto}</strong> (faltam{" "}
+              <strong>{tempoRestanteTexto}</strong> para atingir o mínimo de <strong>30 minutos</strong>).
+              <br />
+              <br />
+              Se fechar agora, o registro será encerrado <strong>sem contabilizar as horas</strong>. O que você deseja fazer?
+            </DialogContentText>
+          </DialogContent>
+          <DialogActions sx={{ flexDirection: "column", gap: 1, px: 3, pb: 2.5 }}>
+            <Button
+              type="button"
+              variant="contained"
+              color="secondary"
+              fullWidth
+              disabled={encerrandoProprioPonto}
+              onClick={handleConfirmarFecharSemHoras}
+              sx={{ fontWeight: 700 }}
+            >
+              Fechar o ponto e não contabilizar as horas
+            </Button>
+            <Button
+              type="button"
+              variant="outlined"
+              color="primary"
+              fullWidth
+              disabled={encerrandoProprioPonto}
+              onClick={handleContinuarPontoAberto}
+              sx={{ fontWeight: 700 }}
+            >
+              Continuar com o ponto aberto
+            </Button>
+          </DialogActions>
+        </Dialog>
 
         {carregando && userData.length === 0 ? (
           <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
