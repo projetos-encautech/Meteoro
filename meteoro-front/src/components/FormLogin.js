@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import Button from "@mui/material/Button";
 import CssBaseline from "@mui/material/CssBaseline";
 import TextField from "@mui/material/TextField";
@@ -139,26 +139,48 @@ function Formlogin({ onPresencaRegistrada }) {
   const [alertSeverity, setAlertSeverity] = useState("success");
   const [alertContent, setAlertContent] = useState("");
 
+  const coldStartTimerRef = useRef(null);
+  const desmontadoRef = useRef(false);
+
+  const limparColdStartTimer = useCallback(() => {
+    if (coldStartTimerRef.current) {
+      clearTimeout(coldStartTimerRef.current);
+      coldStartTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    desmontadoRef.current = false;
+    return () => {
+      desmontadoRef.current = true;
+      limparColdStartTimer();
+    };
+  }, [limparColdStartTimer]);
+
   const ocupadoLogin = verificandoLocal || registrandoPresenca;
 
-  const mostrarAlerta = (severity, content) => {
+  const mostrarAlerta = useCallback((severity, content) => {
+    if (desmontadoRef.current) return;
     setAlertSeverity(severity);
     setAlertContent(content);
     setAlertOpen(true);
-  };
+  }, []);
 
   const handleCloseAlert = () => {
     setAlertOpen(false);
   };
 
-  const agendarAvisoColdStart = () => {
-    return setTimeout(() => {
-      mostrarAlerta(
-        "info",
-        "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
-      );
+  const agendarAvisoColdStart = useCallback(() => {
+    limparColdStartTimer();
+    coldStartTimerRef.current = setTimeout(() => {
+      if (!desmontadoRef.current) {
+        mostrarAlerta(
+          "info",
+          "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
+        );
+      }
     }, COLD_START_DELAY_MS);
-  };
+  }, [limparColdStartTimer, mostrarAlerta]);
 
   const trocarModo = (novoModo) => {
     setAlertOpen(false);
@@ -208,14 +230,14 @@ function Formlogin({ onPresencaRegistrada }) {
       }
 
       setRegistrandoPresenca(true);
-      const coldStartTimer = agendarAvisoColdStart();
+      agendarAvisoColdStart();
       try {
         const res = await axios.post(
           `${API_URL}/marcar-presenca`,
           { email: email.trim(), senha },
           { timeout: 15000 }
         );
-        clearTimeout(coldStartTimer);
+        limparColdStartTimer();
         const resposta = res.data;
         if (resposta === "Informações incorretas") {
           mostrarAlerta(
@@ -236,7 +258,7 @@ function Formlogin({ onPresencaRegistrada }) {
           }
         }
       } catch (err) {
-        clearTimeout(coldStartTimer);
+        limparColdStartTimer();
         console.error(err);
         const dataErr = err?.response?.data;
         if (dataErr?.primeiroLogin || dataErr?.requiresPasswordChange) {
@@ -282,7 +304,7 @@ function Formlogin({ onPresencaRegistrada }) {
           mostrarAlerta("error", "Erro ao conectar com o servidor.");
         }
       } finally {
-        clearTimeout(coldStartTimer);
+        limparColdStartTimer();
         setRegistrandoPresenca(false);
       }
     } catch (error) {
@@ -302,21 +324,21 @@ function Formlogin({ onPresencaRegistrada }) {
 
     setAlertOpen(false);
     setEnviandoReset(true);
-    const coldStartTimer = agendarAvisoColdStart();
+    agendarAvisoColdStart();
     try {
       const res = await axios.post(
         `${API_URL}/esqueci-senha`,
         { email: emailReset.trim() },
         { timeout: 15000 }
       );
-      clearTimeout(coldStartTimer);
+      limparColdStartTimer();
       mostrarAlerta("success", res.data.message || "Código enviado para o seu e-mail.");
       setModo("confirmar");
     } catch (err) {
-      clearTimeout(coldStartTimer);
+      limparColdStartTimer();
       mostrarAlerta("error", err.response?.data?.message || "Erro ao solicitar código.");
     } finally {
-      clearTimeout(coldStartTimer);
+      limparColdStartTimer();
       setEnviandoReset(false);
     }
   }
@@ -337,7 +359,7 @@ function Formlogin({ onPresencaRegistrada }) {
 
     setAlertOpen(false);
     setEnviandoReset(true);
-    const coldStartTimer = agendarAvisoColdStart();
+    agendarAvisoColdStart();
     try {
       const res = await axios.post(
         `${API_URL}/redefinir-senha`,
@@ -348,17 +370,17 @@ function Formlogin({ onPresencaRegistrada }) {
         },
         { timeout: 15000 }
       );
-      clearTimeout(coldStartTimer);
+      limparColdStartTimer();
       mostrarAlerta("success", res.data.message || "Senha alterada com sucesso!");
       setEmail(emailReset.trim());
       setCodigoReset("");
       setNovaSenha("");
       setModo("login");
     } catch (err) {
-      clearTimeout(coldStartTimer);
+      limparColdStartTimer();
       mostrarAlerta("error", err.response?.data?.message || "Erro ao redefinir senha.");
     } finally {
-      clearTimeout(coldStartTimer);
+      limparColdStartTimer();
       setEnviandoReset(false);
     }
   }
