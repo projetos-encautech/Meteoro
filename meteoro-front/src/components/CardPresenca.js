@@ -20,7 +20,6 @@ import axios from "axios";
 import Relogio from "./Relogio";
 import {
   obterUsuarioAtivoSessao,
-  salvarUsuarioAtivoSessao,
   EVENTO_SESSAO_ATUALIZADA,
 } from "./FormLogin";
 
@@ -241,11 +240,6 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         );
         setMinimoPontoMinutos(minsConfig);
       }
-
-      const idSessaoAtual = obterUsuarioAtivoSessao();
-      if (idSessaoAtual && !lista.some((m) => String(m.Id) === String(idSessaoAtual))) {
-        salvarUsuarioAtivoSessao(null);
-      }
     } catch (error) {
       limparColdStartTimer();
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
@@ -289,19 +283,15 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         if (desmontadoRef.current) return;
 
         if (res.data === "Informações incorretas") {
-          salvarUsuarioAtivoSessao(null);
           await fetchData();
           if (onSaidaRegistrada) onSaidaRegistrada();
           mostrarAlerta("info", "Seu ponto já havia sido encerrado. A lista foi sincronizada.");
           return;
         }
 
-        salvarUsuarioAtivoSessao(null);
         await fetchData();
         if (onSaidaRegistrada) {
           onSaidaRegistrada();
-        } else {
-          window.location.reload();
         }
 
         const avisoPrecisaoBaixa =

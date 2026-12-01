@@ -1,0 +1,750 @@
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import Card from "@mui/material/Card";
+import Button from "@mui/material/Button";
+import Typography from "@mui/material/Typography";
+import Avatar from "@mui/material/Avatar";
+import Box from "@mui/material/Box";
+import Divider from "@mui/material/Divider";
+import Alert from "@mui/material/Alert";
+import Collapse from "@mui/material/Collapse";
+import CircularProgress from "@mui/material/CircularProgress";
+import Dialog from "@mui/material/Dialog";
+import DialogTitle from "@mui/material/DialogTitle";
+import DialogContent from "@mui/material/DialogContent";
+import DialogContentText from "@mui/material/DialogContentText";
+import DialogActions from "@mui/material/DialogActions";
+import { ThemeProvider, createTheme } from "@mui/material/styles";
+
+import axios from "axios";
+
+import Relogio from "./Relogio";
+import {
+  obterUsuarioAtivoSessao,
+  EVENTO_SESSAO_ATUALIZADA,
+} from "./FormLogin";
+
+const API_URL = "https://meteoro-mxev.onrender.com";
+
+// Coordenadas da sede (CEFET-MG Leopoldina), raio permitido e fallback do tempo mínimo de ponto
+const SEDE_LAT = -21.533;
+const SEDE_LNG = -42.635;
+const RAIO_PERMITIDO_METROS = 150;
+const ALERTA_PRECISAO_METROS = 80;
+const COLD_START_DELAY_MS = 3500;
+const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
+
+function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PADRAO) {
+  const num = Number(valor);
+  if (!Number.isInteger(num) || num < 0 || num > 240) {
+    return fallback;
+  }
+  return num;
+}
+
+function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
+  const R = 6371e3;
+  const phi1 = (lat1 * Math.PI) / 180;
+  const phi2 = (lat2 * Math.PI) / 180;
+  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+
+  const a =
+    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+    Math.cos(phi1) * Math.cos(phi2) *
+    Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+  return R * c;
+}
+
+function obterMensagemErroGeolocalizacao(error, acao = "registrar o ponto") {
+  if (!error) {
+    return `Não foi possível obter sua localização. Ative o GPS e tente novamente para ${acao}.`;
+  }
+  switch (error.code) {
+    case 1:
+      return `Permissão de localização negada. Ative o acesso à localização nas configurações do navegador/aparelho para ${acao}.`;
+    case 2:
+      return "Sinal de localização indisponível no momento. Se estiver em área fechada, aproxime-se de janela/área aberta e tente novamente.";
+    case 3:
+      return "A leitura do GPS demorou mais que o esperado. Verifique se o GPS está ativo e tente novamente.";
+    default:
+      return `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message || "erro desconhecido"})`;
+  }
+}
+
+function obterPosicaoComFallback() {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(
+      resolve,
+      (errAltaPrecisao) => {
+        if (errAltaPrecisao?.code === 3 || errAltaPrecisao?.code === 2) {
+          navigator.geolocation.getCurrentPosition(
+            resolve,
+            () => reject(errAltaPrecisao),
+            {
+              enableHighAccuracy: false,
+              timeout: 8000,
+              maximumAge: 15000,
+            }
+          );
+        } else {
+          reject(errAltaPrecisao);
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0,
+      }
+    );
+  });
+}
+
+function calcularSegundosDesdeEntrada(entrada) {
+  if (!entrada) return null;
+  const tEntrada = new Date(entrada).getTime();
+  if (Number.isNaN(tEntrada)) return null;
+  return Math.max(0, Math.floor((Date.now() - tEntrada) / 1000));
+}
+
+function formatarMinutosSegundos(totalSegundos) {
+  const segs = Math.max(0, Math.floor(Number(totalSegundos) || 0));
+  const minutos = Math.floor(segs / 60);
+  const restoSegundos = segs % 60;
+  return `${String(minutos).padStart(2, "0")}min ${String(restoSegundos).padStart(2, "0")}s`;
+}
+
+function obterIniciais(nome) {
+  if (!nome || typeof nome !== "string") return "E";
+  const partes = nome.trim().split(/\s+/);
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
+}
+
+const theme = createTheme({
+  palette: {
+    mode: "light",
+    primary: {
+      main: "#ffa500",
+    },
+    secondary: {
+      main: "#db562b",
+    },
+  },
+  components: {
+    MuiButton: { defaultProps: { size: "medium" } },
+  },
+  shape: {
+    borderRadius: 16,
+  },
+});
+
+function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
+  const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
+  const [perfilMembro, setPerfilMembro] = useState(null);
+  const [membroAberto, setMembroAberto] = useState(null);
+  const [minimoPontoMinutos, setMinimoPontoMinutos] = useState(TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
+  const [carregando, setCarregando] = useState(true);
+  const [processandoAcao, setProcessandoAcao] = useState(false);
+  const [etapaAcao, setEtapaAcao] = useState(""); // "" | "gps" | "api"
+  const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
+  const [dialogMinimo, setDialogMinimo] = useState({
+    open: false,
+    accuracy: null,
+    segundosDecorridos: 0,
+    minimoMinutos: TEMPO_MINIMO_PONTO_MINUTOS_PADRAO,
+  });
+
+  const coldStartTimerRef = useRef(null);
+  const desmontadoRef = useRef(false);
+  const requisicaoSeqRef = useRef(0);
+
+  const minimoPontoSegundos = minimoPontoMinutos * 60;
+  const pontoAberto = Boolean(membroAberto);
+  const nomeExibido = membroAberto?.Nome || perfilMembro?.Nome || `Membro #${usuarioAtivoId || ""}`;
+  const cargoExibido = membroAberto?.Cargo || perfilMembro?.Cargo || "";
+
+  const limparColdStartTimer = useCallback(() => {
+    if (coldStartTimerRef.current) {
+      clearTimeout(coldStartTimerRef.current);
+      coldStartTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    desmontadoRef.current = false;
+    return () => {
+      desmontadoRef.current = true;
+      limparColdStartTimer();
+    };
+  }, [limparColdStartTimer]);
+
+  useEffect(() => {
+    const sincronizarSessao = () => {
+      if (!desmontadoRef.current) {
+        setUsuarioAtivoId(obterUsuarioAtivoSessao());
+      }
+    };
+    window.addEventListener(EVENTO_SESSAO_ATUALIZADA, sincronizarSessao);
+    return () => {
+      window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, sincronizarSessao);
+    };
+  }, []);
+
+  const mostrarAlerta = useCallback((severity, message) => {
+    if (desmontadoRef.current) return;
+    setAlerta({ open: true, severity, message });
+  }, []);
+
+  const fecharAlerta = () => {
+    setAlerta((prev) => ({ ...prev, open: false }));
+  };
+
+  const agendarAvisoColdStart = useCallback(() => {
+    limparColdStartTimer();
+    coldStartTimerRef.current = setTimeout(() => {
+      if (!desmontadoRef.current) {
+        mostrarAlerta(
+          "info",
+          "O servidor do Meteoro está iniciando após um período de inatividade. Aguarde mais alguns segundos..."
+        );
+      }
+    }, COLD_START_DELAY_MS);
+  }, [limparColdStartTimer, mostrarAlerta]);
+
+  const fetchEstadoUsuario = useCallback(async () => {
+    const seqAtual = ++requisicaoSeqRef.current;
+    const idAtual = obterUsuarioAtivoSessao() || usuarioAtivoId;
+
+    if (!idAtual) {
+      if (!desmontadoRef.current && seqAtual === requisicaoSeqRef.current) {
+        setPerfilMembro(null);
+        setMembroAberto(null);
+        setCarregando(false);
+      }
+      return;
+    }
+
+    if (!desmontadoRef.current) {
+      setCarregando(true);
+    }
+
+    try {
+      const [resMembros, resRanking, resConfig] = await Promise.allSettled([
+        axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 }),
+        axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
+        axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }),
+      ]);
+
+      if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
+
+      if (resMembros.status === "fulfilled") {
+        const lista = Array.isArray(resMembros.value.data) ? resMembros.value.data : [];
+        const encontrado = lista.find((m) => String(m.Id) === String(idAtual)) || null;
+        setMembroAberto(encontrado);
+      }
+
+      if (resRanking.status === "fulfilled") {
+        const listaRanking = Array.isArray(resRanking.value.data) ? resRanking.value.data : [];
+        const membroRanking = listaRanking.find((m) => String(m.Id) === String(idAtual)) || null;
+        if (membroRanking) {
+          setPerfilMembro(membroRanking);
+        }
+      }
+
+      if (resConfig.status === "fulfilled") {
+        setMinimoPontoMinutos(
+          normalizarMinutosMinimo(
+            resConfig.value.data?.tempoMinimoMinutos,
+            TEMPO_MINIMO_PONTO_MINUTOS_PADRAO
+          )
+        );
+      }
+    } catch (error) {
+      if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
+      console.error("Erro ao carregar estado do ponto:", error);
+    } finally {
+      if (!desmontadoRef.current && seqAtual === requisicaoSeqRef.current) {
+        setCarregando(false);
+      }
+    }
+  }, [usuarioAtivoId]);
+
+  useEffect(() => {
+    fetchEstadoUsuario();
+  }, [fetchEstadoUsuario, atualizacaoKey]);
+
+  async function verificarLocalizacaoSede(acaoDescricao) {
+    if (!navigator.geolocation) {
+      throw { tipo: "NO_GEO" };
+    }
+    const position = await obterPosicaoComFallback();
+    const { latitude, longitude, accuracy } = position.coords;
+    const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
+
+    if (distancia > RAIO_PERMITIDO_METROS) {
+      const detalhePrecisao =
+        typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+          ? ` (margem estimada do GPS: ±${Math.round(accuracy)}m)`
+          : "";
+      throw {
+        tipo: "FORA_DA_SEDE",
+        mensagem: `É necessário estar na sede para ${acaoDescricao} (distância atual: ${Math.round(distancia)}m${detalhePrecisao}).`,
+      };
+    }
+
+    return { distancia, accuracy };
+  }
+
+  async function handleAbrirPonto() {
+    const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
+    if (!idAlvo || pontoAberto || processandoAcao) return;
+
+    fecharAlerta();
+    setProcessandoAcao(true);
+    setEtapaAcao("gps");
+
+    try {
+      const { accuracy } = await verificarLocalizacaoSede("abrir o ponto");
+      if (desmontadoRef.current) return;
+
+      setEtapaAcao("api");
+      agendarAvisoColdStart();
+
+      const res = await axios.post(
+        `${API_URL}/marcar-presenca`,
+        { Id: Number(idAlvo) },
+        { timeout: 15000 }
+      );
+      limparColdStartTimer();
+      if (desmontadoRef.current) return;
+
+      if (res.data === "Informações incorretas") {
+        mostrarAlerta("error", "Não foi possível abrir o ponto com o usuário da sessão.");
+        return;
+      }
+
+      const avisoPrecisao =
+        typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+          ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
+          : "";
+
+      mostrarAlerta("success", `Ponto aberto com sucesso!${avisoPrecisao}`);
+      await fetchEstadoUsuario();
+      if (onPontoAlterado) onPontoAlterado("aberto");
+    } catch (err) {
+      limparColdStartTimer();
+      if (desmontadoRef.current) return;
+
+      if (err?.tipo === "NO_GEO") {
+        mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
+      } else if (err?.tipo === "FORA_DA_SEDE") {
+        mostrarAlerta("warning", err.mensagem);
+      } else if (err && typeof err.code === "number") {
+        mostrarAlerta("error", obterMensagemErroGeolocalizacao(err, "abrir o ponto"));
+      } else {
+        const dataErr = err?.response?.data;
+        if (err?.response?.status === 409) {
+          mostrarAlerta("info", dataErr?.message || "Você já possui um ponto aberto no momento.");
+          await fetchEstadoUsuario();
+        } else if (err?.response?.status === 403) {
+          mostrarAlerta(
+            "warning",
+            dataErr?.message || "Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00."
+          );
+        } else if (err?.response?.status === 429) {
+          mostrarAlerta(
+            "warning",
+            dataErr?.message || "Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente."
+          );
+        } else if (err?.code === "ECONNABORTED") {
+          mostrarAlerta("error", "O servidor demorou para responder ao abrir o ponto. Tente novamente.");
+        } else {
+          mostrarAlerta("error", dataErr?.message || "Erro ao abrir o ponto.");
+        }
+      }
+    } finally {
+      limparColdStartTimer();
+      if (!desmontadoRef.current) {
+        setProcessandoAcao(false);
+        setEtapaAcao("");
+      }
+    }
+  }
+
+  const enviarFechamentoParaApi = useCallback(
+    async ({ descartarHoras = false, accuracy = null, minimoAplicado = minimoPontoMinutos }) => {
+      const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
+      if (!idAlvo || processandoAcao) return;
+
+      setProcessandoAcao(true);
+      setEtapaAcao("api");
+      agendarAvisoColdStart();
+
+      try {
+        const emailMembro = membroAberto?.Email || perfilMembro?.Email;
+        const payloadSaida = {
+          Id: Number(idAlvo),
+          ...(emailMembro ? { email: String(emailMembro).trim().toLowerCase() } : {}),
+          ...(descartarHoras ? { descartarHoras: true } : {}),
+        };
+
+        const res = await axios.post(
+          `${API_URL}/marcar-saida`,
+          payloadSaida,
+          { timeout: 15000 }
+        );
+        limparColdStartTimer();
+        if (desmontadoRef.current) return;
+
+        if (res.data === "Informações incorretas") {
+          await fetchEstadoUsuario();
+          if (onPontoAlterado) onPontoAlterado("fechado");
+          mostrarAlerta("info", "Seu ponto já havia sido encerrado. O status foi sincronizado.");
+          return;
+        }
+
+        const avisoPrecisao =
+          typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+            ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
+            : "";
+
+        if (descartarHoras) {
+          mostrarAlerta(
+            "info",
+            `Ponto fechado sem contabilizar horas (tempo inferior ao mínimo de ${minimoAplicado} minuto(s)).${avisoPrecisao}`
+          );
+        } else {
+          mostrarAlerta(
+            "success",
+            `Seu ponto foi fechado e suas horas foram atualizadas!${avisoPrecisao}`
+          );
+        }
+
+        await fetchEstadoUsuario();
+        if (onPontoAlterado) onPontoAlterado("fechado");
+      } catch (err) {
+        limparColdStartTimer();
+        if (desmontadoRef.current) return;
+
+        if (err?.response?.status === 409 && err?.response?.data?.requerConfirmacaoMinimo30Min) {
+          const minsServidor = normalizarMinutosMinimo(
+            err.response.data?.tempoMinimoMinutos,
+            minimoAplicado
+          );
+          setMinimoPontoMinutos(minsServidor);
+          setDialogMinimo({
+            open: true,
+            accuracy,
+            segundosDecorridos: Math.max(0, minsServidor * 60 - 1),
+            minimoMinutos: minsServidor,
+          });
+          return;
+        }
+
+        const msgServidor =
+          err?.code === "ECONNABORTED"
+            ? "O servidor demorou para responder ao encerrar o ponto. Tente novamente."
+            : err?.response?.data?.message || "Erro ao registrar saída.";
+        mostrarAlerta("error", msgServidor);
+      } finally {
+        limparColdStartTimer();
+        if (!desmontadoRef.current) {
+          setProcessandoAcao(false);
+          setEtapaAcao("");
+        }
+      }
+    },
+    [agendarAvisoColdStart, fetchEstadoUsuario, limparColdStartTimer, membroAberto?.Email, perfilMembro?.Email, minimoPontoMinutos, mostrarAlerta, onPontoAlterado, processandoAcao, usuarioAtivoId]
+  );
+
+  async function handleFecharPonto() {
+    const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
+    if (!idAlvo || !pontoAberto || processandoAcao) return;
+
+    fecharAlerta();
+    setProcessandoAcao(true);
+    setEtapaAcao("gps");
+
+    try {
+      const { accuracy } = await verificarLocalizacaoSede("fechar o ponto");
+      if (desmontadoRef.current) return;
+
+      const segundosDecorridos = calcularSegundosDesdeEntrada(membroAberto?.Entrada);
+      if (
+        minimoPontoSegundos > 0 &&
+        segundosDecorridos !== null &&
+        segundosDecorridos < minimoPontoSegundos
+      ) {
+        setProcessandoAcao(false);
+        setEtapaAcao("");
+        setDialogMinimo({
+          open: true,
+          accuracy,
+          segundosDecorridos,
+          minimoMinutos: minimoPontoMinutos,
+        });
+        return;
+      }
+
+      setProcessandoAcao(false);
+      setEtapaAcao("");
+      await enviarFechamentoParaApi({
+        descartarHoras: false,
+        accuracy,
+        minimoAplicado: minimoPontoMinutos,
+      });
+    } catch (err) {
+      limparColdStartTimer();
+      if (desmontadoRef.current) return;
+
+      if (err?.tipo === "NO_GEO") {
+        mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
+      } else if (err?.tipo === "FORA_DA_SEDE") {
+        mostrarAlerta("warning", err.mensagem);
+      } else if (err && typeof err.code === "number") {
+        mostrarAlerta("error", obterMensagemErroGeolocalizacao(err, "fechar o ponto"));
+      } else {
+        mostrarAlerta("error", "Erro ao verificar localização para fechar o ponto.");
+      }
+      setProcessandoAcao(false);
+      setEtapaAcao("");
+    }
+  }
+
+  function handleContinuarPontoAberto() {
+    const minsDialog = dialogMinimo.minimoMinutos ?? minimoPontoMinutos;
+    setDialogMinimo((prev) => ({ ...prev, open: false }));
+    mostrarAlerta(
+      "info",
+      `Ponto mantido em aberto. Complete ao menos ${minsDialog} minuto(s) para contabilizar as horas.`
+    );
+  }
+
+  async function handleConfirmarFecharSemHoras() {
+    const dadosDialog = { ...dialogMinimo };
+    setDialogMinimo((prev) => ({ ...prev, open: false }));
+    await enviarFechamentoParaApi({
+      descartarHoras: true,
+      accuracy: dadosDialog.accuracy,
+      minimoAplicado: dadosDialog.minimoMinutos ?? minimoPontoMinutos,
+    });
+  }
+
+  const rotuloBotao = !processandoAcao
+    ? pontoAberto
+      ? "Fechar ponto"
+      : "Abrir ponto"
+    : etapaAcao === "gps"
+      ? "Localizando..."
+      : pontoAberto
+        ? "Fechando ponto..."
+        : "Abrindo ponto...";
+
+  const minimoDialogMinutos = dialogMinimo.minimoMinutos ?? minimoPontoMinutos;
+  const minimoDialogSegundos = minimoDialogMinutos * 60;
+  const tempoDecorridoTexto = formatarMinutosSegundos(dialogMinimo.segundosDecorridos);
+  const tempoRestanteTexto = formatarMinutosSegundos(
+    Math.max(0, minimoDialogSegundos - dialogMinimo.segundosDecorridos)
+  );
+
+  return (
+    <ThemeProvider theme={theme}>
+      <Box sx={{ mt: 1.5, width: "100%" }}>
+        <Collapse in={alerta.open}>
+          <Alert severity={alerta.severity} onClose={fecharAlerta} sx={{ mb: 1.5 }}>
+            {alerta.message}
+          </Alert>
+        </Collapse>
+
+        <Dialog
+          open={dialogMinimo.open}
+          onClose={handleContinuarPontoAberto}
+          maxWidth="xs"
+          fullWidth
+        >
+          <DialogTitle sx={{ fontWeight: 700, color: "#4d4b5f" }}>
+            Ponto com menos de {minimoDialogMinutos} minuto(s)
+          </DialogTitle>
+          <DialogContent>
+            <DialogContentText sx={{ color: "#333" }}>
+              Seu ponto está aberto há <strong>{tempoDecorridoTexto}</strong> (faltam{" "}
+              <strong>{tempoRestanteTexto}</strong> para atingir o mínimo de{" "}
+              <strong>{minimoDialogMinutos} minuto(s)</strong>).
+              <br />
+              <br />
+              Se fechar agora, o registro será encerrado <strong>sem contabilizar as horas</strong>. O que você deseja fazer?
+            </DialogContentText>
+          </DialogContent>
+          <DialogActions sx={{ flexDirection: "column", gap: 1, px: 3, pb: 2.5 }}>
+            <Button
+              type="button"
+              variant="contained"
+              color="secondary"
+              fullWidth
+              disabled={processandoAcao}
+              onClick={handleConfirmarFecharSemHoras}
+              sx={{ fontWeight: 700 }}
+            >
+              Fechar o ponto e não contabilizar as horas
+            </Button>
+            <Button
+              type="button"
+              variant="outlined"
+              color="primary"
+              fullWidth
+              disabled={processandoAcao}
+              onClick={handleContinuarPontoAberto}
+              sx={{ fontWeight: 700 }}
+            >
+              Continuar com o ponto aberto
+            </Button>
+          </DialogActions>
+        </Dialog>
+
+        {carregando && !membroAberto && !perfilMembro ? (
+          <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
+            <CircularProgress size={28} color="primary" />
+          </Box>
+        ) : (
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 1.5,
+              pb: 1,
+            }}
+          >
+            <Card
+              sx={{
+                width: "100%",
+                maxWidth: { xs: "100%", sm: 340 },
+                borderRadius: "12px",
+                boxShadow:
+                  "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
+              }}
+            >
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1.5,
+                  p: 1.5,
+                }}
+              >
+                <Avatar
+                  src=""
+                  sx={{
+                    borderRadius: 2.5,
+                    width: 44,
+                    height: 44,
+                    bgcolor: pontoAberto ? "primary.main" : "#4d4b5f",
+                    color: "#fff",
+                    fontWeight: 700,
+                    fontSize: "0.95rem",
+                    flexShrink: 0,
+                  }}
+                >
+                  {obterIniciais(nomeExibido)}
+                </Avatar>
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Typography
+                    variant="subtitle2"
+                    fontWeight={700}
+                    color="#4d4b5f"
+                    noWrap
+                    title={nomeExibido}
+                  >
+                    {nomeExibido}
+                  </Typography>
+                  <Typography
+                    variant="caption"
+                    color="#696c6f"
+                    display="block"
+                    noWrap
+                    title={cargoExibido || (pontoAberto ? "Ponto aberto" : "Ponto fechado")}
+                  >
+                    {cargoExibido ||
+                      (pontoAberto
+                        ? "Ponto aberto na sede"
+                        : `Ponto fechado • Mínimo: ${minimoPontoMinutos} min`)}
+                  </Typography>
+                </Box>
+              </Box>
+
+              <Divider />
+
+              <Box
+                sx={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  px: 1.5,
+                  py: 1.25,
+                }}
+              >
+                <Box sx={{ width: "100%", textAlign: "center" }}>
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
+                  >
+                    {pontoAberto ? "Horas em aberto" : "Status atual"}
+                  </Typography>
+                  <Box
+                    sx={{
+                      fontSize: { xs: "0.95rem", sm: "1rem" },
+                      fontWeight: 700,
+                      color: "#222",
+                      mt: 0.25,
+                      "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
+                        fontSize: "inherit",
+                        fontWeight: "inherit",
+                        margin: 0,
+                      },
+                    }}
+                  >
+                    {pontoAberto ? (
+                      <Relogio horas={membroAberto.horas} Entrada={membroAberto.Entrada} />
+                    ) : (
+                      `Pronto para abrir (mín. ${minimoPontoMinutos} min)`
+                    )}
+                  </Box>
+                </Box>
+              </Box>
+            </Card>
+
+            <Box
+              sx={{
+                width: "100%",
+                maxWidth: { xs: "100%", sm: 340 },
+              }}
+            >
+              <Button
+                type="button"
+                color={pontoAberto ? "secondary" : "primary"}
+                variant="contained"
+                fullWidth
+                disabled={processandoAcao || carregando || !usuarioAtivoId}
+                onClick={pontoAberto ? handleFecharPonto : handleAbrirPonto}
+                sx={{
+                  fontWeight: 700,
+                  py: 1.25,
+                  boxShadow: pontoAberto
+                    ? "0 4px 12px rgba(219, 86, 43, 0.35)"
+                    : "0 4px 12px rgba(255, 165, 0, 0.35)",
+                }}
+              >
+                {rotuloBotao}
+              </Button>
+            </Box>
+          </Box>
+        )}
+      </Box>
+    </ThemeProvider>
+  );
+}
+
+export default FormUsuario;

@@ -19,11 +19,6 @@ import axios from "axios";
 const API_URL = "https://meteoro-mxev.onrender.com";
 export const CHAVE_USUARIO_ATIVO = "meteoro_usuario_ativo";
 export const EVENTO_SESSAO_ATUALIZADA = "meteoro:sessao-atualizada";
-
-const SEDE_LAT = -21.533;
-const SEDE_LNG = -42.635;
-const RAIO_PERMITIDO_METROS = 150;
-const ALERTA_PRECISAO_METROS = 80;
 const COLD_START_DELAY_MS = 3500;
 
 export function salvarUsuarioAtivoSessao(id) {
@@ -47,64 +42,20 @@ export function obterUsuarioAtivoSessao() {
   }
 }
 
-function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
-  const R = 6371e3;
-  const phi1 = (lat1 * Math.PI) / 180;
-  const phi2 = (lat2 * Math.PI) / 180;
-  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
-  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-    Math.cos(phi1) * Math.cos(phi2) *
-    Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return R * c;
-}
-
-function obterMensagemErroGeolocalizacao(error) {
-  if (!error) {
-    return "Não foi possível obter sua localização. Ative o GPS e tente novamente.";
+function extrairIdUsuario(data) {
+  if (!data) return null;
+  if (Array.isArray(data)) {
+    return data[0]?.Id ?? data[0]?.id ?? null;
   }
-  switch (error.code) {
-    case 1:
-      return "Permissão de localização negada. Ative o acesso à localização nas configurações do navegador/aparelho para abrir o ponto.";
-    case 2:
-      return "Sinal de localização indisponível no momento. Se estiver em área fechada, aproxime-se de janela/área aberta e tente novamente.";
-    case 3:
-      return "A leitura do GPS demorou mais que o esperado. Verifique se o GPS está ativo e tente novamente.";
-    default:
-      return `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message || "erro desconhecido"})`;
-  }
-}
-
-function obterPosicaoComFallback() {
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      resolve,
-      (errAltaPrecisao) => {
-        if (errAltaPrecisao?.code === 3 || errAltaPrecisao?.code === 2) {
-          navigator.geolocation.getCurrentPosition(
-            resolve,
-            () => reject(errAltaPrecisao),
-            {
-              enableHighAccuracy: false,
-              timeout: 8000,
-              maximumAge: 15000,
-            }
-          );
-        } else {
-          reject(errAltaPrecisao);
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      }
-    );
-  });
+  return (
+    data?.Id ??
+    data?.id ??
+    data?.usuario?.Id ??
+    data?.usuario?.id ??
+    data?.user?.Id ??
+    data?.user?.id ??
+    null
+  );
 }
 
 const theme = createTheme({
@@ -144,13 +95,12 @@ const AlertMessage = ({ open, severity, content, handleClose }) => (
   </Collapse>
 );
 
-function Formlogin({ onPresencaRegistrada }) {
+function Formlogin({ onAutenticado, onPresencaRegistrada }) {
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [mostrarNovaSenha, setMostrarNovaSenha] = useState(false);
-  const [verificandoLocal, setVerificandoLocal] = useState(false);
-  const [registrandoPresenca, setRegistrandoPresenca] = useState(false);
+  const [autenticando, setAutenticando] = useState(false);
 
   const [modo, setModo] = useState("login");
   const [emailReset, setEmailReset] = useState("");
@@ -179,8 +129,6 @@ function Formlogin({ onPresencaRegistrada }) {
       limparColdStartTimer();
     };
   }, [limparColdStartTimer]);
-
-  const ocupadoLogin = verificandoLocal || registrandoPresenca;
 
   const mostrarAlerta = useCallback((severity, content) => {
     if (desmontadoRef.current) return;
@@ -217,132 +165,127 @@ function Formlogin({ onPresencaRegistrada }) {
     setModo(novoModo);
   };
 
+  const direcionarTrocaPrimeiroAcesso = useCallback(
+    async (emailDestino, mensagemBase) => {
+      setEmailReset(emailDestino);
+      setCodigoReset("");
+      setNovaSenha("");
+      setModo("confirmar");
+      try {
+        const codRes = await axios.post(
+          `${API_URL}/esqueci-senha`,
+          { email: emailDestino },
+          { timeout: 15000 }
+        );
+        mostrarAlerta(
+          "info",
+          mensagemBase ||
+            codRes.data?.message ||
+            "Primeiro acesso detectado: enviamos um código de 6 dígitos para o seu e-mail para cadastrar sua nova senha."
+        );
+      } catch {
+        mostrarAlerta(
+          "warning",
+          mensagemBase ||
+            "Primeiro acesso detectado: solicite ou informe o código enviado ao seu e-mail para trocar a senha."
+        );
+      }
+    },
+    [mostrarAlerta]
+  );
+
   async function handelEntrar(event) {
     event.preventDefault();
-    if (ocupadoLogin) return;
+    if (autenticando) return;
 
     if (!email.trim() || !senha) {
       mostrarAlerta("warning", "Preencha seu e-mail e sua senha.");
       return;
     }
 
-    if (!navigator.geolocation) {
-      mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
-      return;
-    }
-
-    setVerificandoLocal(true);
+    setAutenticando(true);
     setAlertOpen(false);
+    agendarAvisoColdStart();
 
     try {
-      const position = await obterPosicaoComFallback();
-      const { latitude, longitude, accuracy } = position.coords;
-      const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
-      setVerificandoLocal(false);
+      const res = await axios.post(
+        `${API_URL}/login`,
+        { email: email.trim(), senha },
+        { timeout: 15000 }
+      );
+      limparColdStartTimer();
+      if (desmontadoRef.current) return;
 
-      if (distancia > RAIO_PERMITIDO_METROS) {
-        const detalhePrecisao =
-          typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
-            ? ` (margem estimada do GPS: ±${Math.round(accuracy)}m)`
-            : "";
+      const resposta = res?.data;
+
+      if (
+        !resposta ||
+        resposta === "Informações incorretas" ||
+        resposta?.error
+      ) {
         mostrarAlerta(
-          "warning",
-          `É necessário estar na sede para abrir o ponto (distância atual: ${Math.round(distancia)}m${detalhePrecisao}).`
+          "error",
+          typeof resposta?.message === "string"
+            ? resposta.message
+            : "E-mail ou senha incorretos. Verifique seus dados e tente novamente."
         );
         return;
       }
 
-      setRegistrandoPresenca(true);
-      agendarAvisoColdStart();
-      try {
-        const res = await axios.post(
-          `${API_URL}/marcar-presenca`,
-          { email: email.trim(), senha },
-          { timeout: 15000 }
-        );
-        limparColdStartTimer();
-        const resposta = res.data;
-        if (resposta === "Informações incorretas") {
-          mostrarAlerta(
-            "error",
-            "E-mail ou senha incorretos. Verifique seus dados e tente novamente."
-          );
-        } else {
-          const idRegistrado = Array.isArray(resposta) ? resposta[0]?.Id : resposta?.Id;
-          if (idRegistrado !== undefined && idRegistrado !== null) {
-            salvarUsuarioAtivoSessao(idRegistrado);
-          }
-
-          const avisoPrecisaoBaixa =
-            typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
-              ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
-              : "";
-          mostrarAlerta("success", `Presença registrada com sucesso!${avisoPrecisaoBaixa}`);
-          setSenha("");
-          if (onPresencaRegistrada) {
-            onPresencaRegistrada();
-          } else {
-            window.location.reload();
-          }
-        }
-      } catch (err) {
-        limparColdStartTimer();
-        console.error(err);
-        const dataErr = err?.response?.data;
-        if (dataErr?.primeiroLogin || dataErr?.requiresPasswordChange) {
-          const emailDestino = email.trim();
-          setEmailReset(emailDestino);
-          setCodigoReset("");
-          setNovaSenha("");
-          setModo("confirmar");
-          try {
-            const codRes = await axios.post(
-              `${API_URL}/esqueci-senha`,
-              { email: emailDestino },
-              { timeout: 15000 }
-            );
-            mostrarAlerta(
-              "info",
-              dataErr.message ||
-                codRes.data?.message ||
-                "Primeiro acesso detectado: enviamos um código de 6 dígitos para o seu e-mail para cadastrar sua nova senha."
-            );
-          } catch {
-            mostrarAlerta(
-              "warning",
-              dataErr.message ||
-                "Primeiro acesso detectado: solicite ou informe o código enviado ao seu e-mail para trocar a senha."
-            );
-          }
-        } else if (err?.response?.status === 409) {
-          mostrarAlerta(
-            "info",
-            dataErr?.message || "Você já possui um ponto aberto no momento."
-          );
-        } else if (err?.response?.status === 403) {
-          mostrarAlerta(
-            "warning",
-            dataErr?.message ||
-              "Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00."
-          );
-        } else if (err?.response?.status === 429) {
-          mostrarAlerta(
-            "warning",
-            dataErr?.message ||
-              "Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente."
-          );
-        } else if (err?.code === "ECONNABORTED") {
-          mostrarAlerta("error", "O servidor demorou para responder. Tente novamente.");
-        } else {
-          mostrarAlerta("error", "Erro ao conectar com o servidor.");
-        }
-      } finally {
-        limparColdStartTimer();
-        setRegistrandoPresenca(false);
+      if (resposta?.primeiro_login || resposta?.primeiroLogin || resposta?.requiresPasswordChange) {
+        await direcionarTrocaPrimeiroAcesso(email.trim(), resposta?.message);
+        return;
       }
-    } catch (error) {
-      setVerificandoLocal(false);
-      mostrarAlerta("error", obterMensagemErroGeolocalizacao(error));
+
+      const idUsuario = extrairIdUsuario(resposta);
+      if (idUsuario === null || idUsuario === undefined || String(idUsuario).trim() === "") {
+        mostrarAlerta("error", "Não foi possível identificar o usuário autenticado.");
+        return;
+      }
+
+      salvarUsuarioAtivoSessao(idUsuario);
+      setSenha("");
+
+      const callbackPosLogin = onAutenticado || onPresencaRegistrada;
+      if (callbackPosLogin) {
+        callbackPosLogin(resposta);
+      } else {
+        window.location.reload();
+      }
+    } catch (err) {
+      limparColdStartTimer();
+      if (desmontadoRef.current) return;
+      console.error(err);
+
+      const dataErr = err?.response?.data;
+      if (
+        err?.response?.status === 428 ||
+        dataErr?.primeiroLogin ||
+        dataErr?.primeiro_login ||
+        dataErr?.requiresPasswordChange
+      ) {
+        await direcionarTrocaPrimeiroAcesso(email.trim(), dataErr?.message);
+      } else if (err?.response?.status === 401 || err?.response?.status === 400) {
+        mostrarAlerta(
+          "error",
+          dataErr?.message || "E-mail ou senha incorretos. Verifique seus dados e tente novamente."
+        );
+      } else if (err?.response?.status === 429) {
+        mostrarAlerta(
+          "warning",
+          dataErr?.message ||
+            "Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente."
+        );
+      } else if (err?.code === "ECONNABORTED") {
+        mostrarAlerta("error", "O servidor demorou para responder. Tente novamente.");
+      } else {
+        mostrarAlerta("error", "Erro ao conectar com o servidor.");
+      }
+    } finally {
+      limparColdStartTimer();
+      if (!desmontadoRef.current) {
+        setAutenticando(false);
+      }
     }
   }
 
@@ -418,12 +361,6 @@ function Formlogin({ onPresencaRegistrada }) {
     }
   }
 
-  const textoBotaoEntrar = verificandoLocal
-    ? "Verificando localização..."
-    : registrandoPresenca
-      ? "Registrando presença..."
-      : "Entrar";
-
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -455,7 +392,7 @@ function Formlogin({ onPresencaRegistrada }) {
                 autoComplete="email"
                 placeholder="nome@encautech.com"
                 value={email}
-                disabled={ocupadoLogin}
+                disabled={autenticando}
                 onChange={(e) => setEmail(e.target.value)}
               />
               <TextField
@@ -468,7 +405,7 @@ function Formlogin({ onPresencaRegistrada }) {
                 label="Senha"
                 autoComplete="current-password"
                 value={senha}
-                disabled={ocupadoLogin}
+                disabled={autenticando}
                 onChange={(e) => setSenha(e.target.value)}
                 InputProps={{
                   endAdornment: (
@@ -477,7 +414,7 @@ function Formlogin({ onPresencaRegistrada }) {
                         aria-label="Alternar visibilidade da senha"
                         onClick={() => setMostrarSenha((prev) => !prev)}
                         edge="end"
-                        disabled={ocupadoLogin}
+                        disabled={autenticando}
                       >
                         {mostrarSenha ? <VisibilityOff /> : <Visibility />}
                       </IconButton>
@@ -491,10 +428,10 @@ function Formlogin({ onPresencaRegistrada }) {
                 color="primary"
                 fullWidth
                 variant="contained"
-                disabled={ocupadoLogin}
+                disabled={autenticando}
                 sx={{ mt: 2.5, mb: 1.5, py: 1.5, fontWeight: 600 }}
               >
-                {textoBotaoEntrar}
+                {autenticando ? "Entrando..." : "Entrar"}
               </Button>
 
               <Box sx={{ textAlign: "center", mt: 1 }}>
@@ -502,7 +439,7 @@ function Formlogin({ onPresencaRegistrada }) {
                   component="button"
                   type="button"
                   variant="body2"
-                  disabled={ocupadoLogin}
+                  disabled={autenticando}
                   onClick={() => trocarModo("solicitar")}
                 >
                   Trocar / esqueci minha senha

@@ -1,4 +1,5 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import Container from "@mui/material/Container";
 import Box from "@mui/material/Box";
 import Paper from "@mui/material/Paper";
@@ -113,6 +114,7 @@ function obterSegundaFeiraAtualBrasilia() {
 }
 
 function Admin() {
+  const navigate = useNavigate();
   const formUsuarioRef = useRef(null);
   const coldStartTimerRef = useRef(null);
 
@@ -284,11 +286,12 @@ function Admin() {
           adminSenha,
         };
 
-        const [resResumo, resMembros, resConfigs, resUsuarios] = await Promise.all([
+        const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo] = await Promise.all([
           axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
           axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
           axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
           axios.post(`${API_URL}/admin/usuarios/listar`, payloadAdmin, { timeout: 15000 }),
+          axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }).catch(() => null),
         ]);
 
         limparColdStartTimer();
@@ -300,7 +303,9 @@ function Admin() {
         setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
         setUsuariosLista(Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : []);
 
-        const minimoRecebido = Number(resConfigs.data?.tempoMinimoMinutos);
+        const minimoRecebido = Number(
+          resMinimo?.data?.tempoMinimoMinutos ?? resConfigs.data?.tempoMinimoMinutos
+        );
         if (Number.isInteger(minimoRecebido) && minimoRecebido >= 0) {
           setTempoMinimoAtivo(minimoRecebido);
           setTempoMinimoMinutos(String(minimoRecebido));
@@ -348,7 +353,7 @@ function Admin() {
 
     try {
       const res = await axios.post(
-        `${API_URL}/admin/configurar-minimo-ponto`,
+        `${API_URL}/admin/config-minimo-ponto`,
         {
           adminEmail: adminEmail.trim().toLowerCase(),
           adminSenha,
@@ -789,7 +794,13 @@ function Admin() {
                 </Button>
               </>
             )}
-            <Button variant="outlined" color="secondary" href="/presenca" fullWidth>
+            <Button
+              type="button"
+              variant="outlined"
+              color="secondary"
+              onClick={() => navigate("/presenca")}
+              fullWidth
+            >
               Voltar para Presença
             </Button>
           </Stack>

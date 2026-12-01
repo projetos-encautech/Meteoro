@@ -58,7 +58,7 @@ function Presenca() {
               className="btn btn-sm btn-outline-secondary rounded-pill px-3"
               onClick={() => rolarParaSecao("secao-abrir-ponto")}
             >
-              Abrir ponto
+              Login
             </button>
             <button
               type="button"
@@ -88,13 +88,16 @@ function Presenca() {
                 <div className="p-3 p-md-4 d-flex flex-column h-100">
                   <div className="d-flex align-items-center justify-content-between mb-2">
                     <h4 className="m-0 h5 fw-bold text-dark">
-                      Abra seu ponto
+                      Acesso do membro
                     </h4>
                     <div className="py-1 px-2 bg-grey rounded-circle">
-                      <i className="fas fa-suitcase"></i>
+                      <i className="fas fa-user-check"></i>
                     </div>
                   </div>
-                  <FormLogin onPresencaRegistrada={notificarAtualizacao} />
+                  <FormLogin
+                    onAutenticado={notificarAtualizacao}
+                    onPresencaRegistrada={notificarAtualizacao}
+                  />
                 </div>
               </div>
             </Col>
