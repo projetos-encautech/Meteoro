@@ -53,7 +53,7 @@ const authLimiter = rateLimit({
 });
 
 const PORT = process.env.PORT || 8081;
-const TEMPO_MINIMO_PONTO_SEGUNDOS = 30 * 60;
+const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
 
 const BREVO_API_KEY = process.env.BREVO_API_KEY;
 const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
@@ -170,6 +170,28 @@ function parseIdPositivo(valor) {
 
 function normalizarEmail(email) {
     return String(email || '').trim().toLowerCase();
+}
+
+function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PADRAO) {
+    const num = Number(valor);
+    if (!Number.isInteger(num) || num < 0 || num > 240) {
+        return fallback;
+    }
+    return num;
+}
+
+function obterTempoMinimoPontoSegundos(callback) {
+    const sql = "SELECT valor FROM ConfiguracoesSistema WHERE chave = 'tempo_minimo_ponto_minutos' LIMIT 1";
+    db.query(sql, (err, rows) => {
+        if (err) {
+            console.warn('Falha ao ler tempo_minimo_ponto_minutos, usando padrão 30m:', err.code || err.message);
+            return callback(null, TEMPO_MINIMO_PONTO_MINUTOS_PADRAO * 60, TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
+        }
+        const minutos = rows && rows.length > 0
+            ? normalizarMinutosMinimo(rows[0].valor, TEMPO_MINIMO_PONTO_MINUTOS_PADRAO)
+            : TEMPO_MINIMO_PONTO_MINUTOS_PADRAO;
+        return callback(null, minutos * 60, minutos);
+    });
 }
 
 function validarFormatoHoraHHMMSS(valor) {
@@ -989,6 +1011,18 @@ app.get('/health', (req, res) => {
     });
 });
 
+app.get('/config-minimo-ponto', (req, res) => {
+    obterTempoMinimoPontoSegundos((err, segundos, minutos) => {
+        if (err) {
+            return res.status(500).json({ message: 'Erro ao consultar tempo mínimo de ponto.' });
+        }
+        return res.json({
+            tempoMinimoMinutos: minutos,
+            tempoMinimoSegundos: segundos,
+        });
+    });
+});
+
 app.post('/esqueci-senha', emailLimiter, (req, res) => {
     const emailLimpo = normalizarEmail(req.body?.email);
     if (!emailLimpo) {
@@ -1132,11 +1166,16 @@ app.post('/login', authLimiter, (req, res) => {
     const senha = req.body?.senha;
 
     if (!emailNormalizado || !senha) {
-        return res.json('Informações incorretas');
+        return res.status(401).json({ message: 'E-mail ou senha inválidos.' });
     }
 
     limparPontosExpirados(() => {
-        const sql = 'SELECT Id, Email, Senha, esta_na_sede FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1';
+        const sql = `
+            SELECT Id, Nome, Email, Cargo, Senha, esta_na_sede, isAdmin, primeiro_login, horas
+            FROM Usuario
+            WHERE LOWER(TRIM(Email)) = ?
+            LIMIT 1
+        `;
 
         db.query(sql, [emailNormalizado], (err, data) => {
             if (err) {
@@ -1144,22 +1183,36 @@ app.post('/login', authLimiter, (req, res) => {
                 return res.status(500).json({ message: 'Erro interno no login.' });
             }
 
-            if (data.length > 0 && Number(data[0].esta_na_sede) === 1) {
-                const senhaValida = bcrypt.compareSync(String(senha), String(data[0].Senha || ''));
-                if (senhaValida) {
-                    return res.json('Login Efetuado');
-                }
+            if (!data || data.length === 0) {
+                return res.status(401).json({ message: 'E-mail ou senha inválidos.' });
             }
-            return res.json('Informações incorretas');
+
+            const user = data[0];
+            const senhaValida = bcrypt.compareSync(String(senha), String(user.Senha || ''));
+            if (!senhaValida) {
+                return res.status(401).json({ message: 'E-mail ou senha inválidos.' });
+            }
+
+            return res.json({
+                Id: user.Id,
+                Nome: user.Nome,
+                Email: user.Email,
+                Cargo: user.Cargo,
+                isAdmin: Number(user.isAdmin) === 1,
+                esta_na_sede: Number(user.esta_na_sede) === 1,
+                primeiro_login: Number(user.primeiro_login) === 1,
+                horas: user.horas,
+            });
         });
     });
 });
 
 app.post('/marcar-presenca', authLimiter, async (req, res) => {
+    const idSessao = parseIdPositivo(req.body?.Id);
     const emailNormalizado = normalizarEmail(req.body?.email);
     const senha = req.body?.senha;
 
-    if (!emailNormalizado || !senha) {
+    if (!idSessao && (!emailNormalizado || !senha)) {
         return res.json('Informações incorretas');
     }
 
@@ -1173,19 +1226,27 @@ app.post('/marcar-presenca', authLimiter, async (req, res) => {
 
     try {
         const resultado = await executarEmTransacao(async (queryTx) => {
-            const data = await queryTx(
-                'SELECT Id, Senha, esta_na_sede, horas, primeiro_login FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1 FOR UPDATE',
-                [emailNormalizado]
-            );
+            const rows = idSessao
+                ? await queryTx(
+                    'SELECT Id, Senha, esta_na_sede, horas, primeiro_login FROM Usuario WHERE Id = ? LIMIT 1 FOR UPDATE',
+                    [idSessao]
+                )
+                : await queryTx(
+                    'SELECT Id, Senha, esta_na_sede, horas, primeiro_login FROM Usuario WHERE LOWER(TRIM(Email)) = ? LIMIT 1 FOR UPDATE',
+                    [emailNormalizado]
+                );
 
-            if (!data || data.length === 0) {
+            if (!rows || rows.length === 0) {
                 return { tipo: 'invalido' };
             }
 
-            const user = data[0];
-            const senhaValida = bcrypt.compareSync(String(senha), String(user.Senha || ''));
-            if (!senhaValida) {
-                return { tipo: 'invalido' };
+            const user = rows[0];
+
+            if (!idSessao) {
+                const senhaValida = bcrypt.compareSync(String(senha), String(user.Senha || ''));
+                if (!senhaValida) {
+                    return { tipo: 'invalido' };
+                }
             }
 
             if (Number(user.primeiro_login) === 1) {
@@ -1260,6 +1321,13 @@ app.post('/marcar-saida', async (req, res) => {
     await new Promise((resolve) => limparPontosExpirados(resolve));
 
     try {
+        const { minimoSegundos, minimoMinutos } = await new Promise((resolve, reject) => {
+            obterTempoMinimoPontoSegundos((err, segs, mins) => {
+                if (err) return reject(err);
+                resolve({ minimoSegundos: segs, minimoMinutos: mins });
+            });
+        });
+
         const outcome = await executarEmTransacao(async (queryTx) => {
             const data = await queryTx(
                 'SELECT Id, Email, esta_na_sede FROM Usuario WHERE Id = ? LIMIT 1 FOR UPDATE',
@@ -1294,11 +1362,12 @@ app.post('/marcar-saida', async (req, res) => {
             const agora = new Date();
             const segundosDecorridos = calcularDiferencaSegundos(horarioAberto.Entrada, agora, 12);
 
-            if (segundosDecorridos < TEMPO_MINIMO_PONTO_SEGUNDOS && !descartarHoras) {
+            if (segundosDecorridos < minimoSegundos && !descartarHoras) {
                 return {
                     status: 'abaixo_minimo',
                     segundosDecorridos,
-                    segundosRestantes: TEMPO_MINIMO_PONTO_SEGUNDOS - segundosDecorridos,
+                    segundosRestantes: minimoSegundos - segundosDecorridos,
+                    minimoMinutos,
                 };
             }
 
@@ -1318,7 +1387,7 @@ app.post('/marcar-saida', async (req, res) => {
                 12
             );
 
-            if (segundosFinais < TEMPO_MINIMO_PONTO_SEGUNDOS || descartarHoras) {
+            if (segundosFinais < minimoSegundos || descartarHoras) {
                 await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idLimpo]);
                 return { status: 'ok_sem_horas' };
             }
@@ -1341,11 +1410,13 @@ app.post('/marcar-saida', async (req, res) => {
         if (outcome.status === 'abaixo_minimo') {
             const decorridoFormatado = formatarSegundosParaHHMMSS(outcome.segundosDecorridos);
             const restanteFormatado = formatarSegundosParaHHMMSS(outcome.segundosRestantes);
+            const minimoFormatado = formatarSegundosParaHHMMSS(outcome.minimoMinutos * 60);
             return res.status(409).json({
                 requerConfirmacaoMinimo30Min: true,
+                tempoMinimoMinutos: outcome.minimoMinutos,
                 tempoDecorrido: decorridoFormatado,
                 tempoRestante: restanteFormatado,
-                message: `O ponto está aberto há ${decorridoFormatado} (mínimo de 00:30:00 para contabilizar horas). Deseja fechar sem contabilizar ou continuar com o ponto aberto?`,
+                message: `O ponto está aberto há ${decorridoFormatado} (mínimo de ${minimoFormatado} para contabilizar horas). Deseja fechar sem contabilizar ou continuar com o ponto aberto?`,
             });
         }
 
@@ -1381,6 +1452,45 @@ app.get('/ranking-membros', (req, res) => {
         }
         verificarENotificarMetasSemanais();
         return res.json(resultado);
+    });
+});
+
+app.post('/admin/config-minimo-ponto', authLimiter, (req, res) => {
+    const { adminEmail, adminSenha, tempoMinimoMinutos } = req.body || {};
+    const num = Number(tempoMinimoMinutos);
+
+    if (!Number.isInteger(num) || num < 0 || num > 240) {
+        return res.status(400).json({
+            message: 'Informe um tempo mínimo válido em minutos (número inteiro entre 0 e 240).',
+        });
+    }
+
+    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const sql = `
+            INSERT INTO ConfiguracoesSistema (chave, valor, atualizado_em)
+            VALUES ('tempo_minimo_ponto_minutos', ?, NOW())
+            ON DUPLICATE KEY UPDATE valor = VALUES(valor), atualizado_em = NOW()
+        `;
+
+        db.query(sql, [String(num)], (err) => {
+            if (err) {
+                console.error('Erro ao salvar tempo mínimo de ponto:', err);
+                return res.status(500).json({ message: 'Erro ao atualizar configuração do sistema.' });
+            }
+            registrarAuditoriaAdmin(admin, 'CONFIG_MINIMO_PONTO', `tempoMinimoMinutos=${num}`);
+            return res.json({
+                message: `Tempo mínimo de ponto atualizado para ${num} minuto(s).`,
+                tempoMinimoMinutos: num,
+                tempoMinimoSegundos: num * 60,
+            });
+        });
     });
 });
 
