@@ -7,7 +7,7 @@ import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import LogoutIcon from "@mui/icons-material/Logout";
 
-import FormUsuario from "../FormUsuario";
+import FormUsuario from "./FormUsuario";
 import CardPresenca from "../CardPresenca";
 import CardHorasFeita from "../CardHorasFeita";
 import {
