@@ -17,11 +17,11 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 
 import axios from "axios";
 
-import Relogio from "./Relogio";
+import Relogio from "../Relogio";
 import {
   obterUsuarioAtivoSessao,
   EVENTO_SESSAO_ATUALIZADA,
-} from "./FormLogin";
+} from "../FormLogin";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 
