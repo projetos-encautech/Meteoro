@@ -283,14 +283,21 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     const { latitude, longitude, accuracy } = position.coords;
     const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
 
+    console.debug("[GEO_PONTO]", {
+      acao: acaoDescricao,
+      latitude,
+      longitude,
+      accuracy: typeof accuracy === "number" ? Math.round(accuracy) : null,
+      distancia: Math.round(distancia),
+      raioPermitido: RAIO_PERMITIDO_METROS,
+    });
+
     if (distancia > RAIO_PERMITIDO_METROS) {
-      const detalhePrecisao =
-        typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
-          ? ` (margem estimada do GPS: ±${Math.round(accuracy)}m)`
-          : "";
+      const margemGps =
+        typeof accuracy === "number" ? ` (GPS ±${Math.round(accuracy)}m)` : "";
       throw {
         tipo: "FORA_DA_SEDE",
-        mensagem: `É necessário estar na sede para ${acaoDescricao} (distância atual: ${Math.round(distancia)}m${detalhePrecisao}).`,
+        mensagem: `É necessário estar na sede para ${acaoDescricao} (distância atual: ${Math.round(distancia)}m${margemGps}).`,
       };
     }
 
