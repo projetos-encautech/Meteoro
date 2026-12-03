@@ -1,10 +1,16 @@
-import React from "react";
+import React, { useEffect } from "react";
 import "bootstrap/dist/css/bootstrap.min.css";
 import { useNavigate } from "react-router-dom";
-import Formlogin from "../FormLogin";
+import Formlogin, { obterUsuarioAtivoSessao } from "../FormLogin";
 
 function Login() {
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (obterUsuarioAtivoSessao()) {
+      navigate("/membro", { replace: true });
+    }
+  }, [navigate]);
 
   function handleConcluido() {
     navigate("/membro", { replace: true });
