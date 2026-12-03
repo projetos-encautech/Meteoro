@@ -175,6 +175,11 @@ function Admin() {
 
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
 
+  const idAdminSessao = useMemo(() => {
+    const num = Number(usuarioId);
+    return Number.isInteger(num) && num > 0 ? num : null;
+  }, [usuarioId]);
+
   const limparColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current) {
       clearTimeout(coldStartTimerRef.current);
@@ -276,7 +281,7 @@ function Admin() {
   };
 
   const carregarDadosAdmin = useCallback(async () => {
-    if (!usuarioId || zerandoHoras) return;
+    if (!idAdminSessao || zerandoHoras) return;
 
     setCarregandoResumo(true);
     fecharAlerta();
@@ -284,7 +289,8 @@ function Admin() {
 
     try {
       const payloadAdmin = {
-        usuarioId: Number(usuarioId),
+        adminUsuarioId: idAdminSessao,
+        usuarioId: idAdminSessao,
       };
 
       const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo] = await Promise.all([
@@ -301,8 +307,8 @@ function Admin() {
       const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
       const listaUsuarios = Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : [];
       const encontrado =
-        listaUsuarios.find((u) => String(u.Id) === String(usuarioId)) ||
-        listaMembros.find((m) => String(m.Id) === String(usuarioId));
+        listaUsuarios.find((u) => Number(u.Id) === idAdminSessao) ||
+        listaMembros.find((m) => Number(m.Id) === idAdminSessao);
 
       if (encontrado?.Nome) {
         setNomeAdmin(encontrado.Nome);
@@ -334,7 +340,7 @@ function Admin() {
       setCarregandoResumo(false);
     }
   }, [
-    usuarioId,
+    idAdminSessao,
     zerandoHoras,
     agendarAvisoColdStart,
     limparColdStartTimer,
@@ -344,14 +350,14 @@ function Admin() {
   ]);
 
   useEffect(() => {
-    if (usuarioId) {
+    if (idAdminSessao) {
       carregarDadosAdmin();
     }
-  }, [usuarioId, carregarDadosAdmin]);
+  }, [idAdminSessao, carregarDadosAdmin]);
 
   const handleSalvarMinimoPonto = async (e) => {
     e.preventDefault();
-    if (salvandoMinimoPonto || !usuarioId) return;
+    if (salvandoMinimoPonto || !idAdminSessao) return;
 
     const minutosNum = Number(tempoMinimoMinutos);
     if (!Number.isInteger(minutosNum) || minutosNum < 0 || minutosNum > 240) {
@@ -367,7 +373,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/config-minimo-ponto`,
         {
-          usuarioId: Number(usuarioId),
+          adminUsuarioId: idAdminSessao,
           tempoMinimoMinutos: minutosNum,
         },
         { timeout: 15000 }
@@ -390,7 +396,7 @@ function Admin() {
 
   const handleSalvarUsuario = async (e) => {
     e.preventDefault();
-    if (salvandoUsuario || zerandoHoras || !usuarioId) return;
+    if (salvandoUsuario || zerandoHoras || !idAdminSessao) return;
 
     if (!nomeUsuarioForm.trim() || !emailUsuarioForm.trim() || !cargoUsuarioForm.trim()) {
       mostrarAlerta("warning", "Preencha Nome, E-mail e Cargo do usuário.");
@@ -409,7 +415,7 @@ function Admin() {
     try {
       const endpoint = editandoUsuarioId ? "/admin/usuarios/editar" : "/admin/usuarios/criar";
       const payload = {
-        adminUsuarioId: Number(usuarioId),
+        adminUsuarioId: idAdminSessao,
         usuarioId: editandoUsuarioId ? Number(editandoUsuarioId) : undefined,
         nome: nomeUsuarioForm.trim(),
         email: emailUsuarioForm.trim().toLowerCase(),
@@ -435,7 +441,7 @@ function Admin() {
   };
 
   const handleExcluirUsuario = async (usr) => {
-    if (!usr?.Id || excluindoUsuarioId || zerandoHoras || !usuarioId) return;
+    if (!usr?.Id || excluindoUsuarioId || zerandoHoras || !idAdminSessao) return;
 
     const confirmado = window.confirm(
       `Tem certeza que deseja excluir o usuário "${usr.Nome}" (${usr.Email})? Isso também removerá os registros de ponto e férias individuais vinculados a ele.`
@@ -450,7 +456,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/usuarios/excluir`,
         {
-          adminUsuarioId: Number(usuarioId),
+          adminUsuarioId: idAdminSessao,
           usuarioId: Number(usr.Id),
         },
         { timeout: 15000 }
@@ -476,7 +482,7 @@ function Admin() {
   };
 
   const handleFecharPonto = async (alvoUsuarioId, contabilizarHoras, nomeMembro = "") => {
-    if (!alvoUsuarioId || fechandoUsuarioId || zerandoHoras || !usuarioId) return;
+    if (!alvoUsuarioId || fechandoUsuarioId || zerandoHoras || !idAdminSessao) return;
 
     const alvoTexto = nomeMembro ? ` de ${nomeMembro}` : "";
     const msgConfirmacao = contabilizarHoras
@@ -495,7 +501,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/fechar-ponto`,
         {
-          adminUsuarioId: Number(usuarioId),
+          adminUsuarioId: idAdminSessao,
           usuarioId: Number(alvoUsuarioId),
           contabilizarHoras,
         },
@@ -517,7 +523,7 @@ function Admin() {
 
   const handleAjustarHoras = async (e) => {
     e.preventDefault();
-    if (salvandoHoras || zerandoHoras || !usuarioId) return;
+    if (salvandoHoras || zerandoHoras || !idAdminSessao) return;
 
     if (!usuarioSelecionadoId) {
       mostrarAlerta("warning", "Selecione um membro para ajustar as horas.");
@@ -538,7 +544,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/ajustar-horas`,
         {
-          adminUsuarioId: Number(usuarioId),
+          adminUsuarioId: idAdminSessao,
           usuarioId: Number(usuarioSelecionadoId),
           horas: horasAjuste.trim(),
           modo: modoAjuste,
@@ -560,7 +566,7 @@ function Admin() {
   };
 
   const handleZerarHoras = async (apenasSelecionado = false) => {
-    if (salvandoHoras || zerandoHoras || !usuarioId) return;
+    if (salvandoHoras || zerandoHoras || !idAdminSessao) return;
 
     const membroAlvo = membros.find((m) => String(m.Id) === String(usuarioSelecionadoId));
     if (apenasSelecionado && !usuarioSelecionadoId) {
@@ -584,7 +590,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/zerar-horas`,
         {
-          adminUsuarioId: Number(usuarioId),
+          adminUsuarioId: idAdminSessao,
           usuarioId: apenasSelecionado ? Number(usuarioSelecionadoId) : null,
         },
         { timeout: 15000 }
@@ -605,7 +611,7 @@ function Admin() {
 
   const handleConfigurarSemana = async (e) => {
     e.preventDefault();
-    if (salvandoSemana || !usuarioId) return;
+    if (salvandoSemana || !idAdminSessao) return;
 
     if (!semanaInicio || !/^\d{4}-\d{2}-\d{2}$/.test(semanaInicio)) {
       mostrarAlerta("warning", "Selecione uma data válida para o início da semana (segunda-feira).");
@@ -620,7 +626,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/configurar-semana`,
         {
-          adminUsuarioId: Number(usuarioId),
+          adminUsuarioId: idAdminSessao,
           semanaInicio,
           metaHoras: Number(metaHorasSemana),
           motivo: motivoSemana.trim() || null,
@@ -644,7 +650,7 @@ function Admin() {
 
   const handleCadastrarFerias = async (e) => {
     e.preventDefault();
-    if (salvandoFerias || !usuarioId) return;
+    if (salvandoFerias || !idAdminSessao) return;
 
     if (!dataInicioFerias || !dataFimFerias) {
       mostrarAlerta("warning", "Informe a data inicial e a data final do período de férias.");
@@ -664,7 +670,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/ferias`,
         {
-          adminUsuarioId: Number(usuarioId),
+          adminUsuarioId: idAdminSessao,
           usuarioId: usuarioFeriasId ? Number(usuarioFeriasId) : null,
           dataInicio: dataInicioFerias,
           dataFim: dataFimFerias,
@@ -688,7 +694,7 @@ function Admin() {
   };
 
   const handleRemoverFerias = async (feriasId) => {
-    if (!feriasId || removendoFeriasId || !usuarioId) return;
+    if (!feriasId || removendoFeriasId || !idAdminSessao) return;
 
     if (!window.confirm("Tem certeza que deseja remover este período de férias?")) {
       return;
@@ -702,7 +708,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/remover-ferias`,
         {
-          adminUsuarioId: Number(usuarioId),
+          adminUsuarioId: idAdminSessao,
           feriasId: Number(feriasId),
         },
         { timeout: 15000 }
