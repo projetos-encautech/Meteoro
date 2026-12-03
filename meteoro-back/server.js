@@ -341,7 +341,27 @@ function formatarSegundosParaHHMMSS(totalSegundos) {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-function autenticarAdmin(adminEmail, adminSenha, callback) {
+function autenticarAdmin(reqBody, callback, opcoes = {}) {
+    const {
+        adminEmail,
+        adminSenha,
+        usuarioId,
+        adminUsuarioId,
+    } = reqBody || {};
+
+    const idSessao = parseIdPositivo(adminUsuarioId ?? (opcoes.usuarioIdEhAlvo ? null : usuarioId));
+    if (idSessao) {
+        const sqlPorId = 'SELECT Id, Nome, Email, isAdmin FROM Usuario WHERE Id = ? LIMIT 1';
+        return db.query(sqlPorId, [idSessao], (err, rows) => {
+            if (err) return callback(err, null);
+            if (!rows || rows.length === 0) return callback(null, null);
+
+            const admin = rows[0];
+            if (Number(admin.isAdmin) !== 1) return callback(null, null);
+            return callback(null, admin);
+        });
+    }
+
     const emailLimpo = normalizarEmail(adminEmail);
     const senhaTexto = String(adminSenha || '');
 
@@ -1512,7 +1532,7 @@ app.get('/ranking-membros', (req, res) => {
 });
 
 app.post('/admin/config-minimo-ponto', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, tempoMinimoMinutos } = req.body || {};
+    const { tempoMinimoMinutos } = req.body || {};
     const num = Number(tempoMinimoMinutos);
 
     if (!Number.isInteger(num) || num < 0 || num > 240) {
@@ -1521,7 +1541,7 @@ app.post('/admin/config-minimo-ponto', authLimiter, (req, res) => {
         });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         }
@@ -1551,9 +1571,7 @@ app.post('/admin/config-minimo-ponto', authLimiter, (req, res) => {
 });
 
 app.post('/admin/resumo-dia', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha } = req.body || {};
-
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         }
@@ -1592,14 +1610,14 @@ app.post('/admin/resumo-dia', authLimiter, (req, res) => {
 });
 
 app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId, contabilizarHoras = false } = req.body || {};
+    const { usuarioId, contabilizarHoras = false } = req.body || {};
     const idUsuarioLimpo = parseIdPositivo(usuarioId);
 
     if (!idUsuarioLimpo) {
         return res.status(400).json({ message: 'Informe um ID válido do membro (usuarioId).' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, async (authErr, admin) => {
+    autenticarAdmin(req.body, async (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         }
@@ -1672,11 +1690,11 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
             console.error('Erro na transação ao fechar ponto manualmente:', txErr);
             return res.status(500).json({ message: 'Erro ao encerrar o ponto do membro.' });
         }
-    });
+    }, { usuarioIdEhAlvo: true });
 });
 
 app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId, horas, modo = 'definir' } = req.body || {};
+    const { usuarioId, horas, modo = 'definir' } = req.body || {};
     const idUsuarioLimpo = parseIdPositivo(usuarioId);
     const horaNormalizada = validarFormatoHoraHHMMSS(horas);
 
@@ -1690,7 +1708,7 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'Modo inválido. Use "definir" ou "somar".' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         }
@@ -1718,13 +1736,13 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
                         : `Total de horas do membro definido para ${horaNormalizada}.`,
             });
         });
-    });
+    }, { usuarioIdEhAlvo: true });
 });
 
 app.post('/admin/zerar-horas', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId } = req.body || {};
+    const { usuarioId } = req.body || {};
 
-    autenticarAdmin(adminEmail, adminSenha, async (authErr, admin) => {
+    autenticarAdmin(req.body, async (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         }
@@ -1777,11 +1795,11 @@ app.post('/admin/zerar-horas', authLimiter, (req, res) => {
             console.error('Erro na transação ao zerar horas manualmente:', txErr);
             return res.status(500).json({ message: 'Erro ao zerar horas no banco de dados.' });
         }
-    });
+    }, { usuarioIdEhAlvo: true });
 });
 
 app.post('/admin/configurar-semana', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, semanaInicio, metaHoras, motivo } = req.body || {};
+    const { semanaInicio, metaHoras, motivo } = req.body || {};
     const metasPermitidas = [0, 1, 2, 3, 4];
     const metaNumero = Number(metaHoras);
 
@@ -1793,7 +1811,7 @@ app.post('/admin/configurar-semana', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'A meta semanal deve ser 0, 1, 2, 3 ou 4 horas.' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -1817,7 +1835,7 @@ app.post('/admin/configurar-semana', authLimiter, (req, res) => {
 });
 
 app.post('/admin/ferias', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId, dataInicio, dataFim, descricao } = req.body || {};
+    const { usuarioId, dataInicio, dataFim, descricao } = req.body || {};
 
     if (!dataInicio || !dataFim || !/^\d{4}-\d{2}-\d{2}$/.test(dataInicio) || !/^\d{4}-\d{2}-\d{2}$/.test(dataFim)) {
         return res.status(400).json({ message: 'Informe dataInicio e dataFim válidas (YYYY-MM-DD).' });
@@ -1832,7 +1850,7 @@ app.post('/admin/ferias', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'ID de membro inválido para férias.' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -1858,13 +1876,11 @@ app.post('/admin/ferias', authLimiter, (req, res) => {
                 });
             }
         );
-    });
+    }, { usuarioIdEhAlvo: true });
 });
 
 app.post('/admin/listar-configuracoes', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha } = req.body || {};
-
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -1890,14 +1906,14 @@ app.post('/admin/listar-configuracoes', authLimiter, (req, res) => {
 });
 
 app.post('/admin/remover-ferias', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, feriasId } = req.body || {};
+    const { feriasId } = req.body || {};
     const idFeriasLimpo = parseIdPositivo(feriasId);
 
     if (!idFeriasLimpo) {
         return res.status(400).json({ message: 'Informe um ID válido do período de férias.' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -1910,9 +1926,7 @@ app.post('/admin/remover-ferias', authLimiter, (req, res) => {
 });
 
 app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha } = req.body || {};
-
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -1932,7 +1946,7 @@ app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
 });
 
 app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, nome, email, cargo, senha, isAdmin = 0, primeiroLogin = 1 } = req.body || {};
+    const { nome, email, cargo, senha, isAdmin = 0, primeiroLogin = 1 } = req.body || {};
 
     const nomeLimpo = String(nome || '').trim();
     const emailLimpo = normalizarEmail(email);
@@ -1947,7 +1961,7 @@ app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'A senha inicial deve ter pelo menos 6 caracteres.' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -1994,7 +2008,7 @@ app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
 });
 
 app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId, nome, email, cargo, senha, isAdmin, primeiroLogin } = req.body || {};
+    const { usuarioId, nome, email, cargo, senha, isAdmin, primeiroLogin } = req.body || {};
 
     const idLimpo = parseIdPositivo(usuarioId);
     const nomeLimpo = String(nome || '').trim();
@@ -2005,7 +2019,7 @@ app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'Informe usuarioId, Nome, E-mail e Cargo válidos.' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, (authErr, admin) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -2059,18 +2073,18 @@ app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
                 });
             }
         );
-    });
+    }, { usuarioIdEhAlvo: true });
 });
 
 app.post('/admin/usuarios/excluir', authLimiter, (req, res) => {
-    const { adminEmail, adminSenha, usuarioId } = req.body || {};
+    const { usuarioId } = req.body || {};
     const idLimpo = parseIdPositivo(usuarioId);
 
     if (!idLimpo) {
         return res.status(400).json({ message: 'Informe um ID válido do usuário para exclusão.' });
     }
 
-    autenticarAdmin(adminEmail, adminSenha, async (authErr, admin) => {
+    autenticarAdmin(req.body, async (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
@@ -2108,7 +2122,7 @@ app.post('/admin/usuarios/excluir', authLimiter, (req, res) => {
             console.error('Erro na transação ao excluir usuário:', txErr);
             return res.status(500).json({ message: 'Erro ao excluir usuário e seus registros vinculados.' });
         }
-    });
+    }, { usuarioIdEhAlvo: true });
 });
 
 const server = app.listen(PORT, () => {

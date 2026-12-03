@@ -28,13 +28,17 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import SearchIcon from "@mui/icons-material/Search";
 import ClearIcon from "@mui/icons-material/Clear";
-import Visibility from "@mui/icons-material/Visibility";
-import VisibilityOff from "@mui/icons-material/VisibilityOff";
+import LogoutIcon from "@mui/icons-material/Logout";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import axios from "axios";
 
 import Sidebar from "../Sidebar";
+import {
+  obterUsuarioAtivoSessao,
+  salvarUsuarioAtivoSessao,
+  EVENTO_SESSAO_ATUALIZADA,
+} from "../FormLogin";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 const COLD_START_DELAY_MS = 3500;
@@ -119,10 +123,9 @@ function Admin() {
   const formUsuarioRef = useRef(null);
   const coldStartTimerRef = useRef(null);
 
-  const [adminEmail, setAdminEmail] = useState("");
-  const [adminSenha, setAdminSenha] = useState("");
-  const [mostrarSenhaAdmin, setMostrarSenhaAdmin] = useState(false);
-  const [autenticado, setAutenticado] = useState(false);
+  const [usuarioId, setUsuarioId] = useState(() => obterUsuarioAtivoSessao());
+  const [nomeAdmin, setNomeAdmin] = useState("");
+  const [semPermissaoAdmin, setSemPermissaoAdmin] = useState(false);
 
   const [registrosDia, setRegistrosDia] = useState([]);
   const [membros, setMembros] = useState([]);
@@ -180,6 +183,24 @@ function Admin() {
   }, []);
 
   useEffect(() => {
+    const syncSessao = () => {
+      const idAtual = obterUsuarioAtivoSessao();
+      setUsuarioId(idAtual);
+      if (!idAtual) {
+        navigate("/", { replace: true });
+      }
+    };
+    window.addEventListener(EVENTO_SESSAO_ATUALIZADA, syncSessao);
+    return () => window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, syncSessao);
+  }, [navigate]);
+
+  useEffect(() => {
+    if (!usuarioId) {
+      navigate("/", { replace: true });
+    }
+  }, [usuarioId, navigate]);
+
+  useEffect(() => {
     return () => {
       limparColdStartTimer();
     };
@@ -213,32 +234,20 @@ function Admin() {
     setPrimeiroLoginForm(true);
   };
 
-  const handleSairAdmin = () => {
+  function handleSair() {
     limparColdStartTimer();
-    setAutenticado(false);
-    setAdminSenha("");
-    setMostrarSenhaAdmin(false);
-    setRegistrosDia([]);
-    setMembros([]);
-    setUsuariosLista([]);
-    setSemanasConfiguradas([]);
-    setPeriodosFerias([]);
-    setBuscaUsuario("");
-    setBuscaPonto("");
-    setFiltroStatusPonto("todos");
-    limparFormularioUsuario();
-    fecharAlerta();
-  };
+    salvarUsuarioAtivoSessao(null);
+    navigate("/", { replace: true });
+  }
 
   const tratarErroAdmin = useCallback(
     (err, mensagemPadrao) => {
       const status = err?.response?.status;
       if (status === 401 || status === 403) {
-        setAutenticado(false);
-        setAdminSenha("");
+        setSemPermissaoAdmin(true);
         mostrarAlerta(
           "error",
-          err.response?.data?.message || "Acesso negado ou credenciais administrativas inválidas. Entre novamente."
+          err.response?.data?.message || "Sua conta não possui permissão de administrador para acessar este painel."
         );
         return;
       }
@@ -266,81 +275,83 @@ function Admin() {
     formUsuarioRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const carregarDadosAdmin = useCallback(
-    async (e) => {
-      if (e) e.preventDefault();
-      if (zerandoHoras) return;
+  const carregarDadosAdmin = useCallback(async () => {
+    if (!usuarioId || zerandoHoras) return;
 
-      const emailLimpo = adminEmail.trim().toLowerCase();
-      if (!emailLimpo || !adminSenha) {
-        mostrarAlerta("warning", "Informe o e-mail e a senha de administrador.");
-        return;
+    setCarregandoResumo(true);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const payloadAdmin = {
+        usuarioId: Number(usuarioId),
+      };
+
+      const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo] = await Promise.all([
+        axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
+        axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
+        axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
+        axios.post(`${API_URL}/admin/usuarios/listar`, payloadAdmin, { timeout: 15000 }),
+        axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }).catch(() => null),
+      ]);
+
+      limparColdStartTimer();
+      setSemPermissaoAdmin(false);
+
+      const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
+      const listaUsuarios = Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : [];
+      const encontrado =
+        listaUsuarios.find((u) => String(u.Id) === String(usuarioId)) ||
+        listaMembros.find((m) => String(m.Id) === String(usuarioId));
+
+      if (encontrado?.Nome) {
+        setNomeAdmin(encontrado.Nome);
       }
 
-      setCarregandoResumo(true);
-      fecharAlerta();
-      agendarAvisoColdStart();
+      setRegistrosDia(Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : []);
+      setMembros(listaMembros);
+      setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
+      setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
+      setUsuariosLista(listaUsuarios);
 
-      try {
-        const payloadAdmin = {
-          adminEmail: emailLimpo,
-          adminSenha,
-        };
-
-        const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo] = await Promise.all([
-          axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
-          axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
-          axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
-          axios.post(`${API_URL}/admin/usuarios/listar`, payloadAdmin, { timeout: 15000 }),
-          axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }).catch(() => null),
-        ]);
-
-        limparColdStartTimer();
-        setAdminEmail(emailLimpo);
-        setRegistrosDia(Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : []);
-        const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
-        setMembros(listaMembros);
-        setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
-        setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
-        setUsuariosLista(Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : []);
-
-        const minimoRecebido = Number(
-          resMinimo?.data?.tempoMinimoMinutos ?? resConfigs.data?.tempoMinimoMinutos
-        );
-        if (Number.isInteger(minimoRecebido) && minimoRecebido >= 0) {
-          setTempoMinimoAtivo(minimoRecebido);
-          setTempoMinimoMinutos(String(minimoRecebido));
-        }
-
-        setAutenticado(true);
-
-        if (!usuarioSelecionadoId && listaMembros.length > 0) {
-          setUsuarioSelecionadoId(String(listaMembros[0].Id));
-        }
-      } catch (err) {
-        limparColdStartTimer();
-        console.error("Erro ao autenticar/carregar painel admin:", err);
-        tratarErroAdmin(err, "Erro ao carregar dados administrativos.");
-      } finally {
-        limparColdStartTimer();
-        setCarregandoResumo(false);
+      const minimoRecebido = Number(
+        resMinimo?.data?.tempoMinimoMinutos ?? resConfigs.data?.tempoMinimoMinutos
+      );
+      if (Number.isInteger(minimoRecebido) && minimoRecebido >= 0) {
+        setTempoMinimoAtivo(minimoRecebido);
+        setTempoMinimoMinutos(String(minimoRecebido));
       }
-    },
-    [
-      adminEmail,
-      adminSenha,
-      agendarAvisoColdStart,
-      limparColdStartTimer,
-      mostrarAlerta,
-      tratarErroAdmin,
-      usuarioSelecionadoId,
-      zerandoHoras,
-    ]
-  );
+
+      if (!usuarioSelecionadoId && listaMembros.length > 0) {
+        setUsuarioSelecionadoId(String(listaMembros[0].Id));
+      }
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao carregar painel admin:", err);
+      tratarErroAdmin(err, "Erro ao carregar dados administrativos.");
+    } finally {
+      limparColdStartTimer();
+      setCarregandoResumo(false);
+    }
+  }, [
+    usuarioId,
+    zerandoHoras,
+    agendarAvisoColdStart,
+    limparColdStartTimer,
+    mostrarAlerta,
+    tratarErroAdmin,
+    usuarioSelecionadoId,
+  ]);
+
+  useEffect(() => {
+    if (usuarioId) {
+      carregarDadosAdmin();
+    }
+  }, [usuarioId, carregarDadosAdmin]);
 
   const handleSalvarMinimoPonto = async (e) => {
     e.preventDefault();
-    if (salvandoMinimoPonto) return;
+    if (salvandoMinimoPonto || !usuarioId) return;
 
     const minutosNum = Number(tempoMinimoMinutos);
     if (!Number.isInteger(minutosNum) || minutosNum < 0 || minutosNum > 240) {
@@ -356,8 +367,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/config-minimo-ponto`,
         {
-          adminEmail: adminEmail.trim().toLowerCase(),
-          adminSenha,
+          usuarioId: Number(usuarioId),
           tempoMinimoMinutos: minutosNum,
         },
         { timeout: 15000 }
@@ -380,7 +390,7 @@ function Admin() {
 
   const handleSalvarUsuario = async (e) => {
     e.preventDefault();
-    if (salvandoUsuario || zerandoHoras) return;
+    if (salvandoUsuario || zerandoHoras || !usuarioId) return;
 
     if (!nomeUsuarioForm.trim() || !emailUsuarioForm.trim() || !cargoUsuarioForm.trim()) {
       mostrarAlerta("warning", "Preencha Nome, E-mail e Cargo do usuário.");
@@ -399,9 +409,8 @@ function Admin() {
     try {
       const endpoint = editandoUsuarioId ? "/admin/usuarios/editar" : "/admin/usuarios/criar";
       const payload = {
-        adminEmail: adminEmail.trim().toLowerCase(),
-        adminSenha,
-        ...(editandoUsuarioId ? { usuarioId: Number(editandoUsuarioId) } : {}),
+        adminUsuarioId: Number(usuarioId),
+        usuarioId: editandoUsuarioId ? Number(editandoUsuarioId) : undefined,
         nome: nomeUsuarioForm.trim(),
         email: emailUsuarioForm.trim().toLowerCase(),
         cargo: cargoUsuarioForm.trim(),
@@ -426,7 +435,7 @@ function Admin() {
   };
 
   const handleExcluirUsuario = async (usr) => {
-    if (!usr?.Id || excluindoUsuarioId || zerandoHoras) return;
+    if (!usr?.Id || excluindoUsuarioId || zerandoHoras || !usuarioId) return;
 
     const confirmado = window.confirm(
       `Tem certeza que deseja excluir o usuário "${usr.Nome}" (${usr.Email})? Isso também removerá os registros de ponto e férias individuais vinculados a ele.`
@@ -441,8 +450,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/usuarios/excluir`,
         {
-          adminEmail: adminEmail.trim().toLowerCase(),
-          adminSenha,
+          adminUsuarioId: Number(usuarioId),
           usuarioId: Number(usr.Id),
         },
         { timeout: 15000 }
@@ -467,8 +475,8 @@ function Admin() {
     }
   };
 
-  const handleFecharPonto = async (usuarioId, contabilizarHoras, nomeMembro = "") => {
-    if (!usuarioId || fechandoUsuarioId || zerandoHoras) return;
+  const handleFecharPonto = async (alvoUsuarioId, contabilizarHoras, nomeMembro = "") => {
+    if (!alvoUsuarioId || fechandoUsuarioId || zerandoHoras || !usuarioId) return;
 
     const alvoTexto = nomeMembro ? ` de ${nomeMembro}` : "";
     const msgConfirmacao = contabilizarHoras
@@ -479,7 +487,7 @@ function Admin() {
       return;
     }
 
-    setFechandoUsuarioId(String(usuarioId));
+    setFechandoUsuarioId(String(alvoUsuarioId));
     fecharAlerta();
     agendarAvisoColdStart();
 
@@ -487,9 +495,8 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/fechar-ponto`,
         {
-          adminEmail: adminEmail.trim().toLowerCase(),
-          adminSenha,
-          usuarioId: Number(usuarioId),
+          adminUsuarioId: Number(usuarioId),
+          usuarioId: Number(alvoUsuarioId),
           contabilizarHoras,
         },
         { timeout: 15000 }
@@ -510,7 +517,7 @@ function Admin() {
 
   const handleAjustarHoras = async (e) => {
     e.preventDefault();
-    if (salvandoHoras || zerandoHoras) return;
+    if (salvandoHoras || zerandoHoras || !usuarioId) return;
 
     if (!usuarioSelecionadoId) {
       mostrarAlerta("warning", "Selecione um membro para ajustar as horas.");
@@ -531,8 +538,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/ajustar-horas`,
         {
-          adminEmail: adminEmail.trim().toLowerCase(),
-          adminSenha,
+          adminUsuarioId: Number(usuarioId),
           usuarioId: Number(usuarioSelecionadoId),
           horas: horasAjuste.trim(),
           modo: modoAjuste,
@@ -554,7 +560,7 @@ function Admin() {
   };
 
   const handleZerarHoras = async (apenasSelecionado = false) => {
-    if (salvandoHoras || zerandoHoras) return;
+    if (salvandoHoras || zerandoHoras || !usuarioId) return;
 
     const membroAlvo = membros.find((m) => String(m.Id) === String(usuarioSelecionadoId));
     if (apenasSelecionado && !usuarioSelecionadoId) {
@@ -578,8 +584,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/zerar-horas`,
         {
-          adminEmail: adminEmail.trim().toLowerCase(),
-          adminSenha,
+          adminUsuarioId: Number(usuarioId),
           usuarioId: apenasSelecionado ? Number(usuarioSelecionadoId) : null,
         },
         { timeout: 15000 }
@@ -600,7 +605,7 @@ function Admin() {
 
   const handleConfigurarSemana = async (e) => {
     e.preventDefault();
-    if (salvandoSemana) return;
+    if (salvandoSemana || !usuarioId) return;
 
     if (!semanaInicio || !/^\d{4}-\d{2}-\d{2}$/.test(semanaInicio)) {
       mostrarAlerta("warning", "Selecione uma data válida para o início da semana (segunda-feira).");
@@ -615,8 +620,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/configurar-semana`,
         {
-          adminEmail: adminEmail.trim().toLowerCase(),
-          adminSenha,
+          adminUsuarioId: Number(usuarioId),
           semanaInicio,
           metaHoras: Number(metaHorasSemana),
           motivo: motivoSemana.trim() || null,
@@ -640,7 +644,7 @@ function Admin() {
 
   const handleCadastrarFerias = async (e) => {
     e.preventDefault();
-    if (salvandoFerias) return;
+    if (salvandoFerias || !usuarioId) return;
 
     if (!dataInicioFerias || !dataFimFerias) {
       mostrarAlerta("warning", "Informe a data inicial e a data final do período de férias.");
@@ -660,8 +664,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/ferias`,
         {
-          adminEmail: adminEmail.trim().toLowerCase(),
-          adminSenha,
+          adminUsuarioId: Number(usuarioId),
           usuarioId: usuarioFeriasId ? Number(usuarioFeriasId) : null,
           dataInicio: dataInicioFerias,
           dataFim: dataFimFerias,
@@ -685,7 +688,7 @@ function Admin() {
   };
 
   const handleRemoverFerias = async (feriasId) => {
-    if (!feriasId || removendoFeriasId) return;
+    if (!feriasId || removendoFeriasId || !usuarioId) return;
 
     if (!window.confirm("Tem certeza que deseja remover este período de férias?")) {
       return;
@@ -699,8 +702,7 @@ function Admin() {
       const res = await axios.post(
         `${API_URL}/admin/remover-ferias`,
         {
-          adminEmail: adminEmail.trim().toLowerCase(),
-          adminSenha,
+          adminUsuarioId: Number(usuarioId),
           feriasId: Number(feriasId),
         },
         { timeout: 15000 }
@@ -748,6 +750,10 @@ function Admin() {
   const bloqueadoHoras = salvandoHoras || zerandoHoras;
   const bloqueadoPainel = carregandoResumo || zerandoHoras;
 
+  if (!usuarioId) {
+    return null;
+  }
+
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -786,37 +792,33 @@ function Admin() {
           >
             <Box>
               <Typography variant="h4" fontWeight={700} sx={{ fontSize: { xs: "1.6rem", md: "2.125rem" } }}>
-                Administração - Meteoro
+                {nomeAdmin ? `Administração — ${nomeAdmin}` : "Administração - Meteoro"}
               </Typography>
               <Typography variant="body2" color="text.secondary">
                 Usuários, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
               </Typography>
             </Box>
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
-              {autenticado && (
-                <>
-                  <Button
-                    type="button"
-                    variant="contained"
-                    color="primary"
-                    disabled={bloqueadoPainel}
-                    onClick={() => carregarDadosAdmin()}
-                    fullWidth
-                  >
-                    {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outlined"
-                    color="inherit"
-                    disabled={bloqueadoPainel}
-                    onClick={handleSairAdmin}
-                    fullWidth
-                  >
-                    Sair
-                  </Button>
-                </>
-              )}
+              <Button
+                type="button"
+                variant="contained"
+                color="primary"
+                disabled={bloqueadoPainel}
+                onClick={() => carregarDadosAdmin()}
+                fullWidth
+              >
+                {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
+              </Button>
+              <Button
+                type="button"
+                variant="outlined"
+                color="inherit"
+                startIcon={<LogoutIcon />}
+                onClick={handleSair}
+                fullWidth
+              >
+                Sair
+              </Button>
               <Button
                 type="button"
                 variant="outlined"
@@ -837,69 +839,7 @@ function Admin() {
             </Collapse>
           </Box>
 
-          {!autenticado && (
-            <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
-              <Typography variant="h6" fontWeight={600} sx={{ mb: 2 }}>
-                Autenticação Administrativa
-              </Typography>
-              <Box component="form" onSubmit={carregarDadosAdmin}>
-                <Grid container spacing={2} alignItems="center">
-                  <Grid item xs={12} md={5}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      type="email"
-                      label="E-mail do Administrador"
-                      placeholder="seu.email@encautech.com"
-                      value={adminEmail}
-                      disabled={bloqueadoPainel}
-                      onChange={(e) => setAdminEmail(e.target.value)}
-                    />
-                  </Grid>
-                  <Grid item xs={12} md={4}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      type={mostrarSenhaAdmin ? "text" : "password"}
-                      label="Senha do Administrador"
-                      value={adminSenha}
-                      disabled={bloqueadoPainel}
-                      onChange={(e) => setAdminSenha(e.target.value)}
-                      InputProps={{
-                        endAdornment: (
-                          <InputAdornment position="end">
-                            <IconButton
-                              size="small"
-                              aria-label="Alternar visibilidade da senha do administrador"
-                              onClick={() => setMostrarSenhaAdmin((prev) => !prev)}
-                              edge="end"
-                              disabled={bloqueadoPainel}
-                            >
-                              {mostrarSenhaAdmin ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-                            </IconButton>
-                          </InputAdornment>
-                        ),
-                      }}
-                    />
-                  </Grid>
-                  <Grid item xs={12} md={3}>
-                    <Button
-                      type="submit"
-                      fullWidth
-                      variant="contained"
-                      color="primary"
-                      disabled={bloqueadoPainel}
-                      sx={{ minHeight: 40 }}
-                    >
-                      {carregandoResumo ? "Carregando..." : "Acessar Painel"}
-                    </Button>
-                  </Grid>
-                </Grid>
-              </Box>
-            </Paper>
-          )}
-
-          {autenticado && (
+          {!semPermissaoAdmin && (
             <>
               {/* Controle de Tempo Mínimo de Ponto */}
               <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
