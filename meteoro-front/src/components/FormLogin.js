@@ -18,15 +18,33 @@ import axios from "axios";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 export const CHAVE_USUARIO_ATIVO = "meteoro_usuario_ativo";
+export const CHAVE_ADMIN_SESSAO = "meteoro_usuario_admin";
 export const EVENTO_SESSAO_ATUALIZADA = "meteoro:sessao-atualizada";
 const COLD_START_DELAY_MS = 3500;
 
-export function salvarUsuarioAtivoSessao(id) {
+function normalizarFlagAdmin(valor) {
+  if (valor === true || valor === 1 || valor === "1" || String(valor).toLowerCase() === "true") {
+    return "1";
+  }
+  if (valor === false || valor === 0 || valor === "0" || String(valor).toLowerCase() === "false") {
+    return "0";
+  }
+  return null;
+}
+
+export function salvarUsuarioAtivoSessao(id, isAdmin = undefined) {
   try {
     if (id !== null && id !== undefined && String(id).trim() !== "") {
       sessionStorage.setItem(CHAVE_USUARIO_ATIVO, String(id));
+      const flagNormalizada = normalizarFlagAdmin(isAdmin);
+      if (flagNormalizada !== null) {
+        sessionStorage.setItem(CHAVE_ADMIN_SESSAO, flagNormalizada);
+      } else if (sessionStorage.getItem(CHAVE_ADMIN_SESSAO) === null) {
+        sessionStorage.setItem(CHAVE_ADMIN_SESSAO, "0");
+      }
     } else {
       sessionStorage.removeItem(CHAVE_USUARIO_ATIVO);
+      sessionStorage.removeItem(CHAVE_ADMIN_SESSAO);
     }
   } catch {
     // Ignora falhas de acesso ao sessionStorage em modos restritos
@@ -39,6 +57,17 @@ export function obterUsuarioAtivoSessao() {
     return sessionStorage.getItem(CHAVE_USUARIO_ATIVO) || null;
   } catch {
     return null;
+  }
+}
+
+export function obterAdminSessao() {
+  try {
+    if (!sessionStorage.getItem(CHAVE_USUARIO_ATIVO)) {
+      return false;
+    }
+    return sessionStorage.getItem(CHAVE_ADMIN_SESSAO) === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -56,6 +85,24 @@ function extrairIdUsuario(data) {
     data?.user?.id ??
     null
   );
+}
+
+function extrairIsAdmin(data) {
+  if (!data) return false;
+  const fonte = Array.isArray(data) ? data[0] : data;
+  const candidato =
+    fonte?.isAdmin ??
+    fonte?.is_admin ??
+    fonte?.admin ??
+    fonte?.usuario?.isAdmin ??
+    fonte?.usuario?.is_admin ??
+    fonte?.usuario?.admin ??
+    fonte?.user?.isAdmin ??
+    fonte?.user?.is_admin ??
+    fonte?.user?.admin ??
+    0;
+
+  return normalizarFlagAdmin(candidato) === "1";
 }
 
 const theme = createTheme({
@@ -243,7 +290,8 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
         return;
       }
 
-      salvarUsuarioAtivoSessao(idUsuario);
+      const flagAdmin = extrairIsAdmin(resposta);
+      salvarUsuarioAtivoSessao(idUsuario, flagAdmin);
       setSenha("");
 
       const callbackPosLogin = onAutenticado || onPresencaRegistrada;

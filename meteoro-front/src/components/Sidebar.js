@@ -10,6 +10,7 @@ import {
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   obterUsuarioAtivoSessao,
+  obterAdminSessao,
   salvarUsuarioAtivoSessao,
   EVENTO_SESSAO_ATUALIZADA,
 } from './FormLogin';
@@ -19,11 +20,15 @@ const Sidebar = () => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [usuarioId, setUsuarioId] = useState(() => obterUsuarioAtivoSessao());
+  const [isAdmin, setIsAdmin] = useState(() => obterAdminSessao());
 
   useEffect(() => {
     const atualizarSessao = () => {
       setUsuarioId(obterUsuarioAtivoSessao());
+      setIsAdmin(obterAdminSessao());
     };
+
+    atualizarSessao();
     window.addEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
     return () => window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
   }, []);
@@ -63,21 +68,22 @@ const Sidebar = () => {
             </Link>
           )}
 
-          <Link
-            to="/admin"
-            aria-current={pathname === '/admin' ? 'page' : undefined}
-            className={`meteoro-topbar-link ${pathname === '/admin' ? 'active' : ''}`}
-          >
-            <i className="fa fa-user-shield" aria-hidden="true" />
-            <span>Admin</span>
-          </Link>
+          {isAdmin && (
+            <Link
+              to="/admin"
+              aria-current={pathname === '/admin' ? 'page' : undefined}
+              className={`meteoro-topbar-link ${pathname === '/admin' ? 'active' : ''}`}
+            >
+              <i className="fa fa-user-shield" aria-hidden="true" />
+              <span>Admin</span>
+            </Link>
+          )}
 
           {usuarioId && (
             <button
               type="button"
               onClick={handleSair}
               className="meteoro-topbar-link"
-              style={{ background: 'transparent', border: 0 }}
             >
               <i className="fa fa-sign-out-alt" aria-hidden="true" />
               <span>Sair</span>
@@ -123,15 +129,17 @@ const Sidebar = () => {
                 </Link>
               )}
 
-              <Link to="/admin" aria-current={pathname === '/admin' ? 'page' : undefined}>
-                <CDBSidebarMenuItem
-                  icon="user-shield"
-                  iconSize="lg"
-                  active={pathname === '/admin'}
-                >
-                  Administração
-                </CDBSidebarMenuItem>
-              </Link>
+              {isAdmin && (
+                <Link to="/admin" aria-current={pathname === '/admin' ? 'page' : undefined}>
+                  <CDBSidebarMenuItem
+                    icon="user-shield"
+                    iconSize="lg"
+                    active={pathname === '/admin'}
+                  >
+                    Administração
+                  </CDBSidebarMenuItem>
+                </Link>
+              )}
 
               {usuarioId && (
                 <div
