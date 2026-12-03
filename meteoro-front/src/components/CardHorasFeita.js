@@ -19,6 +19,11 @@ function obterIniciais(nome) {
   return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
 }
 
+function normalizarMetaHoras(valor) {
+  const num = Number(valor ?? 4);
+  return Number.isFinite(num) && num >= 0 ? num : 4;
+}
+
 function calcularProgressoMeta(user, metaHoras) {
   if (!metaHoras || metaHoras <= 0) return 100;
   if (typeof user?.segundos_semana === "number") {
@@ -41,6 +46,11 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
   const coldStartTimerRef = useRef(null);
   const desmontadoRef = useRef(false);
   const requisicaoSeqRef = useRef(0);
+  const temDadosRef = useRef(false);
+
+  useEffect(() => {
+    temDadosRef.current = userData.length > 0;
+  }, [userData.length]);
 
   const limparColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current) {
@@ -68,6 +78,7 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
 
   const agendarAvisoColdStart = useCallback(() => {
     limparColdStartTimer();
+    if (temDadosRef.current) return;
     coldStartTimerRef.current = setTimeout(() => {
       if (!desmontadoRef.current) {
         mostrarAlerta(
@@ -148,14 +159,14 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
           }}
         >
           {userData.map((user, index) => {
-            const meta = Number(user.meta_semanal_horas ?? 4);
+            const meta = normalizarMetaHoras(user.meta_semanal_horas);
             const cumprida = Boolean(user.cumprida_semana);
             const emFerias = Boolean(user.em_ferias);
             const progresso = calcularProgressoMeta(user, meta);
 
             return (
               <Box
-                key={user.Id}
+                key={`${user.Id ?? "membro"}-${index}`}
                 sx={{
                   display: "flex",
                   alignItems: "center",
