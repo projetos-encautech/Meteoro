@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   CDBSidebar,
   CDBSidebarHeader,
@@ -7,11 +7,31 @@ import {
   CDBSidebarMenu,
   CDBSidebarFooter,
 } from 'cdbreact';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
+import {
+  obterUsuarioAtivoSessao,
+  salvarUsuarioAtivoSessao,
+  EVENTO_SESSAO_ATUALIZADA,
+} from './FormLogin';
 import './Sidebar.css';
 
 const Sidebar = () => {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [usuarioId, setUsuarioId] = useState(() => obterUsuarioAtivoSessao());
+
+  useEffect(() => {
+    const atualizarSessao = () => {
+      setUsuarioId(obterUsuarioAtivoSessao());
+    };
+    window.addEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
+    return () => window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
+  }, []);
+
+  function handleSair() {
+    salvarUsuarioAtivoSessao(null);
+    navigate('/', { replace: true });
+  }
 
   return (
     <>
@@ -25,18 +45,44 @@ const Sidebar = () => {
         <nav className="meteoro-topbar-nav" aria-label="Navegação principal">
           <Link
             to="/"
+            aria-current={pathname === '/' ? 'page' : undefined}
             className={`meteoro-topbar-link ${pathname === '/' ? 'active' : ''}`}
           >
             <i className="fa fa-th-large" aria-hidden="true" />
             <span>Ponto</span>
           </Link>
+
+          {usuarioId && (
+            <Link
+              to="/membro"
+              aria-current={pathname === '/membro' ? 'page' : undefined}
+              className={`meteoro-topbar-link ${pathname === '/membro' ? 'active' : ''}`}
+            >
+              <i className="fa fa-user" aria-hidden="true" />
+              <span>Membro</span>
+            </Link>
+          )}
+
           <Link
             to="/admin"
+            aria-current={pathname === '/admin' ? 'page' : undefined}
             className={`meteoro-topbar-link ${pathname === '/admin' ? 'active' : ''}`}
           >
             <i className="fa fa-user-shield" aria-hidden="true" />
             <span>Admin</span>
           </Link>
+
+          {usuarioId && (
+            <button
+              type="button"
+              onClick={handleSair}
+              className="meteoro-topbar-link"
+              style={{ background: 'transparent', border: 0 }}
+            >
+              <i className="fa fa-sign-out-alt" aria-hidden="true" />
+              <span>Sair</span>
+            </button>
+          )}
         </nav>
       </header>
 
@@ -53,22 +99,55 @@ const Sidebar = () => {
             flexDirection: 'column',
           }}
         >
-          <CDBSidebarHeader prefix={<i className="fa fa-bars" />}>
+          <CDBSidebarHeader prefix={<i className="fa fa-bars" aria-hidden="true" />}>
             METEORO
           </CDBSidebarHeader>
 
           <CDBSidebarContent style={{ flex: 1 }}>
             <CDBSidebarMenu>
-              <Link to="/">
-                <CDBSidebarMenuItem icon="th-large" iconSize="lg">
-                  Ponto Eletronico
+              <Link to="/" aria-current={pathname === '/' ? 'page' : undefined}>
+                <CDBSidebarMenuItem icon="th-large" iconSize="lg" active={pathname === '/'}>
+                  Ponto Eletrônico
                 </CDBSidebarMenuItem>
               </Link>
-              <Link to="/admin">
-                <CDBSidebarMenuItem icon="user-shield" iconSize="lg">
+
+              {usuarioId && (
+                <Link to="/membro" aria-current={pathname === '/membro' ? 'page' : undefined}>
+                  <CDBSidebarMenuItem
+                    icon="user"
+                    iconSize="lg"
+                    active={pathname === '/membro'}
+                  >
+                    Área do Membro
+                  </CDBSidebarMenuItem>
+                </Link>
+              )}
+
+              <Link to="/admin" aria-current={pathname === '/admin' ? 'page' : undefined}>
+                <CDBSidebarMenuItem
+                  icon="user-shield"
+                  iconSize="lg"
+                  active={pathname === '/admin'}
+                >
                   Administração
                 </CDBSidebarMenuItem>
               </Link>
+
+              {usuarioId && (
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={handleSair}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') handleSair();
+                  }}
+                  style={{ cursor: 'pointer' }}
+                >
+                  <CDBSidebarMenuItem icon="sign-out-alt" iconSize="lg">
+                    Sair
+                  </CDBSidebarMenuItem>
+                </div>
+              )}
             </CDBSidebarMenu>
           </CDBSidebarContent>
 
