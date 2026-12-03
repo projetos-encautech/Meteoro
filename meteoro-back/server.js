@@ -54,6 +54,7 @@ const authLimiter = rateLimit({
 
 const PORT = process.env.PORT || 8081;
 const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
+const DEPARTAMENTO_PADRAO = 'Geral';
 
 const BREVO_API_KEY = process.env.BREVO_API_KEY;
 const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
@@ -171,6 +172,12 @@ function parseIdPositivo(valor) {
 
 function normalizarEmail(email) {
     return String(email || '').trim().toLowerCase();
+}
+
+function normalizarDepartamento(body = {}) {
+    const bruto = body?.Departamento ?? body?.departamento ?? '';
+    const texto = String(bruto || '').trim();
+    return texto || DEPARTAMENTO_PADRAO;
 }
 
 function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PADRAO) {
@@ -436,6 +443,7 @@ function buscarDadosSemanaisMembros(callback) {
             u.Nome,
             u.Email,
             u.Cargo,
+            u.Departamento,
             u.horas,
             u.ultima_meta_notificada_semana,
             u.ultima_pendencia_notificada_semana,
@@ -534,6 +542,7 @@ function buscarDadosSemanaisMembros(callback) {
                         Nome: row.Nome,
                         Email: row.Email,
                         Cargo: row.Cargo,
+                        Departamento: row.Departamento || DEPARTAMENTO_PADRAO,
                         horas: row.horas,
                         _segundos_totais: horaHHMMSSParaSegundos(row.horas),
                         semana_inicio: semanaInicio,
@@ -1247,7 +1256,7 @@ app.post('/login', authLimiter, (req, res) => {
 
     limparPontosExpirados(() => {
         const sql = `
-            SELECT Id, Nome, Email, Cargo, Senha, esta_na_sede, isAdmin, primeiro_login, horas
+            SELECT Id, Nome, Email, Cargo, Departamento, Senha, esta_na_sede, isAdmin, primeiro_login, horas
             FROM Usuario
             WHERE LOWER(TRIM(Email)) = ?
             LIMIT 1
@@ -1274,6 +1283,7 @@ app.post('/login', authLimiter, (req, res) => {
                 Nome: user.Nome,
                 Email: user.Email,
                 Cargo: user.Cargo,
+                Departamento: user.Departamento || DEPARTAMENTO_PADRAO,
                 isAdmin: Number(user.isAdmin) === 1,
                 esta_na_sede: Number(user.esta_na_sede) === 1,
                 primeiro_login: Number(user.primeiro_login) === 1,
@@ -1509,7 +1519,7 @@ app.post('/marcar-saida', async (req, res) => {
 
 app.get('/membros-presentes', (req, res) => {
     limparPontosExpirados(() => {
-        const sql = 'SELECT Usuario.Id as Id, Nome, Email, Cargo, horas, Entrada FROM Usuario INNER JOIN Horarios on Usuario.Id = Horarios.IdUsuario WHERE esta_na_sede = 1 AND isnull(Horarios.Saida)';
+        const sql = 'SELECT Usuario.Id as Id, Nome, Email, Cargo, Departamento, horas, Entrada FROM Usuario INNER JOIN Horarios on Usuario.Id = Horarios.IdUsuario WHERE esta_na_sede = 1 AND isnull(Horarios.Saida)';
         db.query(sql, (err, data) => {
             if (err) {
                 console.error('Erro na consulta membros presentes:', err);
@@ -1588,6 +1598,7 @@ app.post('/admin/resumo-dia', authLimiter, (req, res) => {
                 u.Nome,
                 u.Email,
                 u.Cargo,
+                u.Departamento,
                 u.esta_na_sede,
                 u.horas AS horas_totais,
                 h.Entrada,
@@ -1931,7 +1942,7 @@ app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
         const sql = `
-            SELECT Id, Nome, Email, Cargo, horas, esta_na_sede, isAdmin, primeiro_login
+            SELECT Id, Nome, Email, Cargo, Departamento, horas, esta_na_sede, isAdmin, primeiro_login
             FROM Usuario
             ORDER BY Nome ASC
         `;
@@ -1940,7 +1951,11 @@ app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
                 console.error('Erro ao listar usuários:', err);
                 return res.status(500).json({ message: 'Erro ao buscar usuários.' });
             }
-            return res.json({ usuarios: rows || [] });
+            const usuariosFormatados = (rows || []).map((row) => ({
+                ...row,
+                Departamento: row.Departamento || DEPARTAMENTO_PADRAO,
+            }));
+            return res.json({ usuarios: usuariosFormatados });
         });
     });
 });
@@ -1951,6 +1966,7 @@ app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
     const nomeLimpo = String(nome || '').trim();
     const emailLimpo = normalizarEmail(email);
     const cargoLimpo = String(cargo || '').trim();
+    const departamentoLimpo = normalizarDepartamento(req.body);
     const senhaTexto = String(senha || '123456').trim();
 
     if (!nomeLimpo || !emailLimpo || !cargoLimpo) {
@@ -1979,13 +1995,13 @@ app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
                 const primeiroLoginFlag = Number(primeiroLogin) === 1 ? 1 : 0;
 
                 const sqlInsert = `
-                    INSERT INTO Usuario (Nome, Email, Cargo, Senha, horas, esta_na_sede, isAdmin, primeiro_login)
-                    VALUES (?, ?, ?, ?, '00:00:00', 0, ?, ?)
+                    INSERT INTO Usuario (Nome, Email, Cargo, Departamento, Senha, horas, esta_na_sede, isAdmin, primeiro_login)
+                    VALUES (?, ?, ?, ?, ?, '00:00:00', 0, ?, ?)
                 `;
 
                 db.query(
                     sqlInsert,
-                    [nomeLimpo, emailLimpo, cargoLimpo, senhaHash, adminFlag, primeiroLoginFlag],
+                    [nomeLimpo, emailLimpo, cargoLimpo, departamentoLimpo, senhaHash, adminFlag, primeiroLoginFlag],
                     (insErr, result) => {
                         if (insErr) {
                             console.error('Erro ao criar usuário:', insErr);
@@ -1994,11 +2010,12 @@ app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
                         registrarAuditoriaAdmin(
                             admin,
                             'CRIAR_USUARIO',
-                            `novoId=${result.insertId}, email=${emailLimpo}, isAdmin=${adminFlag}`
+                            `novoId=${result.insertId}, email=${emailLimpo}, departamento=${departamentoLimpo}, isAdmin=${adminFlag}`
                         );
                         return res.status(201).json({
                             message: `Usuário "${nomeLimpo}" cadastrado com sucesso.`,
                             id: result.insertId,
+                            Departamento: departamentoLimpo,
                         });
                     }
                 );
@@ -2014,6 +2031,7 @@ app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
     const nomeLimpo = String(nome || '').trim();
     const emailLimpo = normalizarEmail(email);
     const cargoLimpo = String(cargo || '').trim();
+    const departamentoLimpo = normalizarDepartamento(req.body);
 
     if (!idLimpo || !nomeLimpo || !emailLimpo || !cargoLimpo) {
         return res.status(400).json({ message: 'Informe usuarioId, Nome, E-mail e Cargo válidos.' });
@@ -2037,10 +2055,10 @@ app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
 
                 let sqlUpdate = `
                     UPDATE Usuario
-                    SET Nome = ?, Email = ?, Cargo = ?, isAdmin = ?, primeiro_login = ?
+                    SET Nome = ?, Email = ?, Cargo = ?, Departamento = ?, isAdmin = ?, primeiro_login = ?
                     WHERE Id = ?
                 `;
-                let params = [nomeLimpo, emailLimpo, cargoLimpo, adminFlag, primeiroLoginFlag, idLimpo];
+                let params = [nomeLimpo, emailLimpo, cargoLimpo, departamentoLimpo, adminFlag, primeiroLoginFlag, idLimpo];
 
                 if (senha && String(senha).trim().length > 0) {
                     const senhaTexto = String(senha).trim();
@@ -2050,10 +2068,10 @@ app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
                     const senhaHash = bcrypt.hashSync(senhaTexto, 10);
                     sqlUpdate = `
                         UPDATE Usuario
-                        SET Nome = ?, Email = ?, Cargo = ?, Senha = ?, isAdmin = ?, primeiro_login = ?
+                        SET Nome = ?, Email = ?, Cargo = ?, Departamento = ?, Senha = ?, isAdmin = ?, primeiro_login = ?
                         WHERE Id = ?
                     `;
-                    params = [nomeLimpo, emailLimpo, cargoLimpo, senhaHash, adminFlag, primeiroLoginFlag, idLimpo];
+                    params = [nomeLimpo, emailLimpo, cargoLimpo, departamentoLimpo, senhaHash, adminFlag, primeiroLoginFlag, idLimpo];
                 }
 
                 db.query(sqlUpdate, params, (upErr, result) => {
@@ -2067,7 +2085,7 @@ app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
                     registrarAuditoriaAdmin(
                         admin,
                         'EDITAR_USUARIO',
-                        `usuarioId=${idLimpo}, email=${emailLimpo}, isAdmin=${adminFlag}, senhaAlterada=${Boolean(senha && String(senha).trim())}`
+                        `usuarioId=${idLimpo}, email=${emailLimpo}, departamento=${departamentoLimpo}, isAdmin=${adminFlag}, senhaAlterada=${Boolean(senha && String(senha).trim())}`
                     );
                     return res.json({ message: `Dados de "${nomeLimpo}" atualizados com sucesso.` });
                 });
