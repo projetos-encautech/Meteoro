@@ -214,6 +214,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
 
   const direcionarTrocaPrimeiroAcesso = useCallback(
     async (emailDestino, mensagemBase) => {
+      if (desmontadoRef.current) return;
       setEmailReset(emailDestino);
       setCodigoReset("");
       setNovaSenha("");
@@ -224,6 +225,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
           { email: emailDestino },
           { timeout: 15000 }
         );
+        if (desmontadoRef.current) return;
         mostrarAlerta(
           "info",
           mensagemBase ||
@@ -231,6 +233,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
             "Primeiro acesso detectado: enviamos um código de 6 dígitos para o seu e-mail para cadastrar sua nova senha."
         );
       } catch {
+        if (desmontadoRef.current) return;
         mostrarAlerta(
           "warning",
           mensagemBase ||
@@ -356,14 +359,18 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
         { timeout: 15000 }
       );
       limparColdStartTimer();
-      mostrarAlerta("success", res.data.message || "Código enviado para o seu e-mail.");
+      if (desmontadoRef.current) return;
+      mostrarAlerta("success", res.data?.message || "Código enviado para o seu e-mail.");
       setModo("confirmar");
     } catch (err) {
       limparColdStartTimer();
+      if (desmontadoRef.current) return;
       mostrarAlerta("error", err.response?.data?.message || "Erro ao solicitar código.");
     } finally {
       limparColdStartTimer();
-      setEnviandoReset(false);
+      if (!desmontadoRef.current) {
+        setEnviandoReset(false);
+      }
     }
   }
 
@@ -395,17 +402,21 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
         { timeout: 15000 }
       );
       limparColdStartTimer();
-      mostrarAlerta("success", res.data.message || "Senha alterada com sucesso!");
+      if (desmontadoRef.current) return;
+      mostrarAlerta("success", res.data?.message || "Senha alterada com sucesso!");
       setEmail(emailReset.trim());
       setCodigoReset("");
       setNovaSenha("");
       setModo("login");
     } catch (err) {
       limparColdStartTimer();
+      if (desmontadoRef.current) return;
       mostrarAlerta("error", err.response?.data?.message || "Erro ao redefinir senha.");
     } finally {
       limparColdStartTimer();
-      setEnviandoReset(false);
+      if (!desmontadoRef.current) {
+        setEnviandoReset(false);
+      }
     }
   }
 
