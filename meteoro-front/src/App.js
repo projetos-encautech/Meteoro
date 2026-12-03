@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import './App.css';
 import { Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import Login from './components/pages/Login';
@@ -10,19 +10,29 @@ import {
   EVENTO_SESSAO_ATUALIZADA,
 } from './components/FormLogin';
 
-function RotaProtegida({ children }) {
-  const location = useLocation();
+function useSessaoAtiva() {
   const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
 
+  const atualizarSessao = useCallback(() => {
+    setUsuarioAtivoId(obterUsuarioAtivoSessao());
+  }, []);
+
   useEffect(() => {
-    const atualizarSessao = () => {
-      setUsuarioAtivoId(obterUsuarioAtivoSessao());
-    };
+    atualizarSessao();
     window.addEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
+    window.addEventListener('storage', atualizarSessao);
     return () => {
       window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
+      window.removeEventListener('storage', atualizarSessao);
     };
-  }, []);
+  }, [atualizarSessao]);
+
+  return usuarioAtivoId;
+}
+
+function RotaProtegida({ children }) {
+  const location = useLocation();
+  const usuarioAtivoId = useSessaoAtiva();
 
   if (!usuarioAtivoId) {
     return <Navigate to="/" replace state={{ from: location.pathname }} />;
@@ -33,17 +43,7 @@ function RotaProtegida({ children }) {
 
 function RotaLoginInicial() {
   const location = useLocation();
-  const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
-
-  useEffect(() => {
-    const atualizarSessao = () => {
-      setUsuarioAtivoId(obterUsuarioAtivoSessao());
-    };
-    window.addEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
-    return () => {
-      window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
-    };
-  }, []);
+  const usuarioAtivoId = useSessaoAtiva();
 
   if (usuarioAtivoId) {
     const origem = location.state?.from;
