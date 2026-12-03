@@ -7,6 +7,7 @@ import TextField from "@mui/material/TextField";
 import Button from "@mui/material/Button";
 import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
+import Snackbar from "@mui/material/Snackbar";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -243,7 +244,8 @@ function Admin() {
     }, COLD_START_DELAY_MS);
   }, [limparColdStartTimer, mostrarAlerta]);
 
-  const fecharAlerta = () => {
+  const fecharAlerta = (_, reason) => {
+    if (reason === "clickaway") return;
     setAlerta((prev) => ({ ...prev, open: false }));
   };
 
@@ -303,75 +305,79 @@ function Admin() {
     formUsuarioRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const carregarDadosAdmin = useCallback(async () => {
-    if (!idAdminSessao || zerandoHoras) return;
+  const carregarDadosAdmin = useCallback(
+    async (preservarAlerta = false) => {
+      if (!idAdminSessao || zerandoHoras) return;
 
-    setCarregandoResumo(true);
-    fecharAlerta();
-    agendarAvisoColdStart();
-
-    try {
-      const payloadAdmin = {
-        adminUsuarioId: idAdminSessao,
-        usuarioId: idAdminSessao,
-      };
-
-      const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo] = await Promise.all([
-        axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
-        axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
-        axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
-        axios.post(`${API_URL}/admin/usuarios/listar`, payloadAdmin, { timeout: 15000 }),
-        axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }).catch(() => null),
-      ]);
-
-      limparColdStartTimer();
-      setSemPermissaoAdmin(false);
-      salvarUsuarioAtivoSessao(idAdminSessao, true);
-
-      const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
-      const listaUsuarios = Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : [];
-      const encontrado =
-        listaUsuarios.find((u) => Number(u.Id) === idAdminSessao) ||
-        listaMembros.find((m) => Number(m.Id) === idAdminSessao);
-
-      if (encontrado?.Nome) {
-        setNomeAdmin(encontrado.Nome);
+      setCarregandoResumo(true);
+      if (!preservarAlerta) {
+        fecharAlerta();
       }
+      agendarAvisoColdStart();
 
-      setRegistrosDia(Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : []);
-      setMembros(listaMembros);
-      setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
-      setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
-      setUsuariosLista(listaUsuarios);
+      try {
+        const payloadAdmin = {
+          adminUsuarioId: idAdminSessao,
+          usuarioId: idAdminSessao,
+        };
 
-      const minimoRecebido = Number(
-        resMinimo?.data?.tempoMinimoMinutos ?? resConfigs.data?.tempoMinimoMinutos
-      );
-      if (Number.isInteger(minimoRecebido) && minimoRecebido >= 0) {
-        setTempoMinimoAtivo(minimoRecebido);
-        setTempoMinimoMinutos(String(minimoRecebido));
+        const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo] = await Promise.all([
+          axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
+          axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
+          axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
+          axios.post(`${API_URL}/admin/usuarios/listar`, payloadAdmin, { timeout: 15000 }),
+          axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }).catch(() => null),
+        ]);
+
+        limparColdStartTimer();
+        setSemPermissaoAdmin(false);
+        salvarUsuarioAtivoSessao(idAdminSessao, true);
+
+        const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
+        const listaUsuarios = Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : [];
+        const encontrado =
+          listaUsuarios.find((u) => Number(u.Id) === idAdminSessao) ||
+          listaMembros.find((m) => Number(m.Id) === idAdminSessao);
+
+        if (encontrado?.Nome) {
+          setNomeAdmin(encontrado.Nome);
+        }
+
+        setRegistrosDia(Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : []);
+        setMembros(listaMembros);
+        setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
+        setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
+        setUsuariosLista(listaUsuarios);
+
+        const minimoRecebido = Number(
+          resMinimo?.data?.tempoMinimoMinutos ?? resConfigs.data?.tempoMinimoMinutos
+        );
+        if (Number.isInteger(minimoRecebido) && minimoRecebido >= 0) {
+          setTempoMinimoAtivo(minimoRecebido);
+          setTempoMinimoMinutos(String(minimoRecebido));
+        }
+
+        if (!usuarioSelecionadoId && listaMembros.length > 0) {
+          setUsuarioSelecionadoId(String(listaMembros[0].Id));
+        }
+      } catch (err) {
+        limparColdStartTimer();
+        console.error("Erro ao carregar painel admin:", err);
+        tratarErroAdmin(err, "Erro ao carregar dados administrativos.");
+      } finally {
+        limparColdStartTimer();
+        setCarregandoResumo(false);
       }
-
-      if (!usuarioSelecionadoId && listaMembros.length > 0) {
-        setUsuarioSelecionadoId(String(listaMembros[0].Id));
-      }
-    } catch (err) {
-      limparColdStartTimer();
-      console.error("Erro ao carregar painel admin:", err);
-      tratarErroAdmin(err, "Erro ao carregar dados administrativos.");
-    } finally {
-      limparColdStartTimer();
-      setCarregandoResumo(false);
-    }
-  }, [
-    idAdminSessao,
-    zerandoHoras,
-    agendarAvisoColdStart,
-    limparColdStartTimer,
-    mostrarAlerta,
-    tratarErroAdmin,
-    usuarioSelecionadoId,
-  ]);
+    },
+    [
+      idAdminSessao,
+      zerandoHoras,
+      agendarAvisoColdStart,
+      limparColdStartTimer,
+      tratarErroAdmin,
+      usuarioSelecionadoId,
+    ]
+  );
 
   useEffect(() => {
     if (idAdminSessao) {
@@ -408,6 +414,7 @@ function Admin() {
       setTempoMinimoAtivo(confirmado);
       setTempoMinimoMinutos(String(confirmado));
       mostrarAlerta("success", res.data?.message || "Tempo mínimo de ponto atualizado.");
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao salvar tempo mínimo de ponto:", err);
@@ -460,7 +467,7 @@ function Admin() {
       }
       mostrarAlerta("success", res.data?.message || "Usuário salvo com sucesso.");
       limparFormularioUsuario();
-      await carregarDadosAdmin();
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao salvar usuário:", err);
@@ -501,7 +508,7 @@ function Admin() {
       if (String(usuarioSelecionadoId) === String(usr.Id)) {
         setUsuarioSelecionadoId("");
       }
-      await carregarDadosAdmin();
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao excluir usuário:", err);
@@ -541,7 +548,7 @@ function Admin() {
 
       limparColdStartTimer();
       mostrarAlerta("success", res.data?.message || "Ponto encerrado com sucesso.");
-      await carregarDadosAdmin();
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao fechar ponto manualmente:", err);
@@ -583,9 +590,16 @@ function Admin() {
         { timeout: 15000 }
       );
 
+      const membroAlvo = membros.find((m) => String(m.Id) === String(usuarioSelecionadoId));
+      const acaoTexto = modoAjuste === "somar" ? "adicionadas a" : "definidas para";
+
       limparColdStartTimer();
-      mostrarAlerta("success", res.data?.message || "Horas ajustadas com sucesso.");
-      await carregarDadosAdmin();
+      mostrarAlerta(
+        "success",
+        res.data?.message ||
+          `Horas (${horasAjuste.trim()}) ${acaoTexto} ${membroAlvo?.Nome || "o membro"} com sucesso!`
+      );
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao ajustar horas:", err);
@@ -629,7 +643,7 @@ function Admin() {
 
       limparColdStartTimer();
       mostrarAlerta("success", res.data?.message || "Horas zeradas com sucesso.");
-      await carregarDadosAdmin();
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao zerar horas:", err);
@@ -668,7 +682,7 @@ function Admin() {
       limparColdStartTimer();
       mostrarAlerta("success", res.data?.message || "Meta semanal salva com sucesso.");
       setMotivoSemana("");
-      await carregarDadosAdmin();
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao configurar meta semanal:", err);
@@ -713,7 +727,7 @@ function Admin() {
       limparColdStartTimer();
       mostrarAlerta("success", res.data?.message || "Período de férias cadastrado.");
       setDescricaoFerias("");
-      await carregarDadosAdmin();
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao cadastrar férias:", err);
@@ -747,7 +761,7 @@ function Admin() {
 
       limparColdStartTimer();
       mostrarAlerta("success", res.data?.message || "Período de férias removido.");
-      await carregarDadosAdmin();
+      await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao remover férias:", err);
@@ -1825,6 +1839,22 @@ function Admin() {
             </>
           )}
         </Box>
+
+        <Snackbar
+          open={alerta.open}
+          autoHideDuration={6000}
+          onClose={fecharAlerta}
+          anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
+        >
+          <Alert
+            onClose={fecharAlerta}
+            severity={alerta.severity}
+            variant="filled"
+            sx={{ width: "100%", boxShadow: 4 }}
+          >
+            {alerta.message}
+          </Alert>
+        </Snackbar>
       </Box>
     </ThemeProvider>
   );
