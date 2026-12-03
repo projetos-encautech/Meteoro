@@ -5,9 +5,7 @@ import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import Button from "@mui/material/Button";
 import Alert from "@mui/material/Alert";
-import LogoutIcon from "@mui/icons-material/Logout";
 
 import Sidebar from "../Sidebar";
 import FormUsuario from "./FormUsuario";
@@ -15,7 +13,6 @@ import CardPresenca from "../CardPresenca";
 import CardHorasFeita from "../CardHorasFeita";
 import {
   obterUsuarioAtivoSessao,
-  salvarUsuarioAtivoSessao,
   EVENTO_SESSAO_ATUALIZADA,
 } from "../FormLogin";
 
@@ -105,11 +102,6 @@ function User() {
     }
   }, [nomeMembro, atualizacaoKey, buscarNomeMembro]);
 
-  function handleSair() {
-    salvarUsuarioAtivoSessao(null);
-    navigate("/", { replace: true });
-  }
-
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -155,16 +147,6 @@ function User() {
                 <Typography variant="h5" fontWeight={700} color="#4d4b5f">
                   {nomeMembro ? `Olá, ${nomeMembro}` : "Área do Membro"}
                 </Typography>
-
-                <Button
-                  type="button"
-                  variant="outlined"
-                  color="inherit"
-                  startIcon={<LogoutIcon />}
-                  onClick={handleSair}
-                >
-                  Sair
-                </Button>
               </Box>
 
               <Box
