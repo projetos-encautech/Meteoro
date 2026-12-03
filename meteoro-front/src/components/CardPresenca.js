@@ -146,7 +146,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [minimoPontoMinutos, setMinimoPontoMinutos] = useState(TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
   const [carregando, setCarregando] = useState(true);
   const [encerrandoProprioPonto, setEncerrandoProprioPonto] = useState(false);
-  const [etapaAcao, setEtapaAcao] = useState(""); // "gps" | "api" | ""
+  const [etapaAcao, setEtapaAcao] = useState("");
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
   const [dialogMinimo, setDialogMinimo] = useState({
     open: false,
@@ -160,6 +160,11 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const coldStartTimerRef = useRef(null);
   const desmontadoRef = useRef(false);
   const requisicaoSeqRef = useRef(0);
+  const temDadosRef = useRef(false);
+
+  useEffect(() => {
+    temDadosRef.current = userData.length > 0;
+  }, [userData.length]);
 
   const minimoPontoSegundos = minimoPontoMinutos * 60;
 
@@ -197,6 +202,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
 
   const agendarAvisoColdStart = useCallback(() => {
     limparColdStartTimer();
+    if (temDadosRef.current) return;
     coldStartTimerRef.current = setTimeout(() => {
       if (!desmontadoRef.current) {
         mostrarAlerta(
@@ -546,9 +552,9 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
               pb: 1,
             }}
           >
-            {userData.map((user) => (
+            {userData.map((user, index) => (
               <Card
-                key={user.Id}
+                key={`${user.Id ?? "ponto"}-${index}`}
                 sx={{
                   width: "100%",
                   maxWidth: { xs: "100%", sm: 340 },
