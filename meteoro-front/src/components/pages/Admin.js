@@ -36,6 +36,7 @@ import axios from "axios";
 import Sidebar from "../Sidebar";
 import {
   obterUsuarioAtivoSessao,
+  obterAdminSessao,
   salvarUsuarioAtivoSessao,
   EVENTO_SESSAO_ATUALIZADA,
 } from "../FormLogin";
@@ -131,6 +132,7 @@ function Admin() {
   const coldStartTimerRef = useRef(null);
 
   const [usuarioId, setUsuarioId] = useState(() => obterUsuarioAtivoSessao());
+  const [ehAdminSessao, setEhAdminSessao] = useState(() => obterAdminSessao());
   const [nomeAdmin, setNomeAdmin] = useState("");
   const [semPermissaoAdmin, setSemPermissaoAdmin] = useState(false);
 
@@ -198,6 +200,7 @@ function Admin() {
     const syncSessao = () => {
       const idAtual = obterUsuarioAtivoSessao();
       setUsuarioId(idAtual);
+      setEhAdminSessao(obterAdminSessao());
       if (!idAtual) {
         navigate("/", { replace: true });
       }
@@ -257,6 +260,9 @@ function Admin() {
       const status = err?.response?.status;
       if (status === 401 || status === 403) {
         setSemPermissaoAdmin(true);
+        if (idAdminSessao) {
+          salvarUsuarioAtivoSessao(idAdminSessao, false);
+        }
         mostrarAlerta(
           "error",
           err.response?.data?.message || "Sua conta não possui permissão de administrador para acessar este painel."
@@ -273,7 +279,7 @@ function Admin() {
       }
       mostrarAlerta("error", err?.response?.data?.message || mensagemPadrao);
     },
-    [mostrarAlerta]
+    [idAdminSessao, mostrarAlerta]
   );
 
   const iniciarEdicaoUsuario = (usr) => {
@@ -310,6 +316,7 @@ function Admin() {
 
       limparColdStartTimer();
       setSemPermissaoAdmin(false);
+      salvarUsuarioAtivoSessao(idAdminSessao, true);
 
       const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
       const listaUsuarios = Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : [];
@@ -421,6 +428,7 @@ function Admin() {
 
     try {
       const endpoint = editandoUsuarioId ? "/admin/usuarios/editar" : "/admin/usuarios/criar";
+      const novoIsAdmin = isAdminForm ? 1 : 0;
       const payload = {
         adminUsuarioId: idAdminSessao,
         usuarioId: editandoUsuarioId ? Number(editandoUsuarioId) : undefined,
@@ -428,12 +436,15 @@ function Admin() {
         email: emailUsuarioForm.trim().toLowerCase(),
         cargo: cargoUsuarioForm.trim(),
         ...(senhaUsuarioForm.trim() ? { senha: senhaUsuarioForm.trim() } : {}),
-        isAdmin: isAdminForm ? 1 : 0,
+        isAdmin: novoIsAdmin,
         primeiroLogin: primeiroLoginForm ? 1 : 0,
       };
 
       const res = await axios.post(`${API_URL}${endpoint}`, payload, { timeout: 15000 });
       limparColdStartTimer();
+      if (editandoUsuarioId && Number(editandoUsuarioId) === idAdminSessao) {
+        salvarUsuarioAtivoSessao(idAdminSessao, novoIsAdmin === 1);
+      }
       mostrarAlerta("success", res.data?.message || "Usuário salvo com sucesso.");
       limparFormularioUsuario();
       await carregarDadosAdmin();
@@ -762,6 +773,7 @@ function Admin() {
   const pontosAbertos = registrosDia.filter((r) => !r.Saida);
   const bloqueadoHoras = salvandoHoras || zerandoHoras;
   const bloqueadoPainel = carregandoResumo || zerandoHoras;
+  const acessoAdminPermitido = checkPermissoes("/admin", { isAdmin: ehAdminSessao ? 1 : 0 });
 
   if (!usuarioId) {
     return null;
@@ -852,7 +864,7 @@ function Admin() {
             </Collapse>
           </Box>
 
-          {!semPermissaoAdmin && (
+          {!semPermissaoAdmin && acessoAdminPermitido && (
             <>
               {/* Controle de Tempo Mínimo de Ponto */}
               <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
