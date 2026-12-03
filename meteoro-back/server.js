@@ -437,7 +437,7 @@ function buscarDadosSemanaisMembros(callback) {
         fimSemanaUtc,
     } = obterIntervaloSemanaBrasilia();
 
-    const sql = `
+    const sqlComAjuste = `
         SELECT
             u.Id,
             u.Nome,
@@ -445,6 +445,7 @@ function buscarDadosSemanaisMembros(callback) {
             u.Cargo,
             u.Departamento,
             u.horas,
+            COALESCE(u.ajuste_horas_semana_segundos, 0) AS ajuste_horas_semana_segundos,
             u.ultima_meta_notificada_semana,
             u.ultima_pendencia_notificada_semana,
             COALESCE((
@@ -505,78 +506,159 @@ function buscarDadosSemanaisMembros(callback) {
         FROM Usuario u
     `;
 
-    db.query(
-        sql,
-        [
-            inicioSemanaUtc,
-            fimSemanaUtc,
-            inicioSemanaUtc,
-            fimSemanaUtc,
-            semanaInicio,
-            semanaInicio,
-            hojeStr,
-            hojeStr,
-        ],
-        (err, data) => {
-            if (err) {
-                return callback(err, null);
+    const sqlSemAjuste = `
+        SELECT
+            u.Id,
+            u.Nome,
+            u.Email,
+            u.Cargo,
+            u.Departamento,
+            u.horas,
+            0 AS ajuste_horas_semana_segundos,
+            u.ultima_meta_notificada_semana,
+            u.ultima_pendencia_notificada_semana,
+            COALESCE((
+                SELECT SUM(
+                    LEAST(
+                        GREATEST(TIMESTAMPDIFF(SECOND, h.Entrada, h.Saida), 0),
+                        12 * 3600
+                    )
+                )
+                FROM Horarios h
+                WHERE h.IdUsuario = u.Id
+                  AND h.Saida IS NOT NULL
+                  AND h.Saida > h.Entrada
+                  AND (u.ultimo_reset_horas_em IS NULL OR h.Entrada >= u.ultimo_reset_horas_em)
+                  AND h.Entrada >= ?
+                  AND h.Entrada < ?
+            ), 0) AS segundos_fechados_semana,
+            COALESCE((
+                SELECT SUM(
+                    LEAST(
+                        GREATEST(TIMESTAMPDIFF(SECOND, h.Entrada, NOW()), 0),
+                        12 * 3600
+                    )
+                )
+                FROM Horarios h
+                WHERE h.IdUsuario = u.Id
+                  AND h.Saida IS NULL
+                  AND (u.ultimo_reset_horas_em IS NULL OR h.Entrada >= u.ultimo_reset_horas_em)
+                  AND h.Entrada >= ?
+                  AND h.Entrada < ?
+            ), 0) AS segundos_aberto_semana,
+            COALESCE((
+                SELECT sm.meta_horas
+                FROM SemanasMeta sm
+                WHERE sm.semana_inicio = ?
+                LIMIT 1
+            ), 4) AS meta_configurada,
+            (
+                SELECT sm.motivo
+                FROM SemanasMeta sm
+                WHERE sm.semana_inicio = ?
+                LIMIT 1
+            ) AS motivo_semana,
+            EXISTS(
+                SELECT 1
+                FROM PeriodosFerias pf
+                WHERE (pf.IdUsuario IS NULL OR pf.IdUsuario = u.Id)
+                  AND ? BETWEEN pf.data_inicio AND pf.data_fim
+            ) AS em_ferias,
+            (
+                SELECT pf.descricao
+                FROM PeriodosFerias pf
+                WHERE (pf.IdUsuario IS NULL OR pf.IdUsuario = u.Id)
+                  AND ? BETWEEN pf.data_inicio AND pf.data_fim
+                ORDER BY pf.IdUsuario DESC
+                LIMIT 1
+            ) AS descricao_ferias
+        FROM Usuario u
+    `;
+
+    const paramsConsulta = [
+        inicioSemanaUtc,
+        fimSemanaUtc,
+        inicioSemanaUtc,
+        fimSemanaUtc,
+        semanaInicio,
+        semanaInicio,
+        hojeStr,
+        hojeStr,
+    ];
+
+    const processarRows = (data) => {
+        const resultado = (data || [])
+            .map((row) => {
+                const emFerias = Number(row.em_ferias) === 1;
+                const metaHoras = emFerias ? 0 : Number(row.meta_configurada ?? 4);
+                const segundosFechados = Number(row.segundos_fechados_semana || 0);
+                const segundosAberto = Number(row.segundos_aberto_semana || 0);
+                const ajusteSemanaSegundos = Number(row.ajuste_horas_semana_segundos || 0);
+                const segundosSemana = Math.max(0, segundosFechados + segundosAberto + ajusteSemanaSegundos);
+                const cumpridaSemana = segundosSemana >= metaHoras * 3600;
+                const jaNotificadoSemana =
+                    row.ultima_meta_notificada_semana &&
+                    String(row.ultima_meta_notificada_semana).slice(0, 10) === semanaInicio;
+                const jaNotificadoPendenciaSemana =
+                    row.ultima_pendencia_notificada_semana &&
+                    String(row.ultima_pendencia_notificada_semana).slice(0, 10) === semanaInicio;
+
+                return {
+                    Id: row.Id,
+                    Nome: row.Nome,
+                    Email: row.Email,
+                    Cargo: row.Cargo,
+                    Departamento: row.Departamento || DEPARTAMENTO_PADRAO,
+                    horas: row.horas,
+                    _segundos_totais: horaHHMMSSParaSegundos(row.horas),
+                    semana_inicio: semanaInicio,
+                    semana_fim: semanaFim,
+                    horas_semana: formatarSegundosParaHHMMSS(segundosSemana),
+                    horas_fechadas_semana: formatarSegundosParaHHMMSS(segundosFechados),
+                    horas_aberto_semana: formatarSegundosParaHHMMSS(segundosAberto),
+                    ajuste_horas_semana_segundos: ajusteSemanaSegundos,
+                    segundos_semana: segundosSemana,
+                    segundos_fechados_semana: segundosFechados,
+                    segundos_aberto_semana: segundosAberto,
+                    meta_semanal_horas: metaHoras,
+                    motivo_semana: emFerias
+                        ? (row.descricao_ferias || 'Período de férias')
+                        : (row.motivo_semana || null),
+                    em_ferias: emFerias,
+                    cumprida_semana: cumpridaSemana,
+                    ja_notificado_semana: jaNotificadoSemana,
+                    ja_notificado_pendencia_semana: jaNotificadoPendenciaSemana,
+                };
+            })
+            .sort((a, b) => {
+                if (b.segundos_semana !== a.segundos_semana) {
+                    return b.segundos_semana - a.segundos_semana;
+                }
+                if (b._segundos_totais !== a._segundos_totais) {
+                    return b._segundos_totais - a._segundos_totais;
+                }
+                return String(a.Nome || '').localeCompare(String(b.Nome || ''), 'pt-BR');
+            })
+            .map(({ _segundos_totais, ...item }) => item);
+
+        return resultado;
+    };
+
+    db.query(sqlComAjuste, paramsConsulta, (err, data) => {
+        if (err) {
+            if (err.code === 'ER_BAD_FIELD_ERROR') {
+                return db.query(sqlSemAjuste, paramsConsulta, (errFallback, dataFallback) => {
+                    if (errFallback) {
+                        return callback(errFallback, null);
+                    }
+                    return callback(null, processarRows(dataFallback));
+                });
             }
-
-            const resultado = (data || [])
-                .map((row) => {
-                    const emFerias = Number(row.em_ferias) === 1;
-                    const metaHoras = emFerias ? 0 : Number(row.meta_configurada ?? 4);
-                    const segundosFechados = Number(row.segundos_fechados_semana || 0);
-                    const segundosAberto = Number(row.segundos_aberto_semana || 0);
-                    const segundosSemana = segundosFechados + segundosAberto;
-                    const cumpridaSemana = segundosSemana >= metaHoras * 3600;
-                    const jaNotificadoSemana =
-                        row.ultima_meta_notificada_semana &&
-                        String(row.ultima_meta_notificada_semana).slice(0, 10) === semanaInicio;
-                    const jaNotificadoPendenciaSemana =
-                        row.ultima_pendencia_notificada_semana &&
-                        String(row.ultima_pendencia_notificada_semana).slice(0, 10) === semanaInicio;
-
-                    return {
-                        Id: row.Id,
-                        Nome: row.Nome,
-                        Email: row.Email,
-                        Cargo: row.Cargo,
-                        Departamento: row.Departamento || DEPARTAMENTO_PADRAO,
-                        horas: row.horas,
-                        _segundos_totais: horaHHMMSSParaSegundos(row.horas),
-                        semana_inicio: semanaInicio,
-                        semana_fim: semanaFim,
-                        horas_semana: formatarSegundosParaHHMMSS(segundosSemana),
-                        horas_fechadas_semana: formatarSegundosParaHHMMSS(segundosFechados),
-                        horas_aberto_semana: formatarSegundosParaHHMMSS(segundosAberto),
-                        segundos_semana: segundosSemana,
-                        segundos_fechados_semana: segundosFechados,
-                        segundos_aberto_semana: segundosAberto,
-                        meta_semanal_horas: metaHoras,
-                        motivo_semana: emFerias
-                            ? (row.descricao_ferias || 'Período de férias')
-                            : (row.motivo_semana || null),
-                        em_ferias: emFerias,
-                        cumprida_semana: cumpridaSemana,
-                        ja_notificado_semana: jaNotificadoSemana,
-                        ja_notificado_pendencia_semana: jaNotificadoPendenciaSemana,
-                    };
-                })
-                .sort((a, b) => {
-                    if (b.segundos_semana !== a.segundos_semana) {
-                        return b.segundos_semana - a.segundos_semana;
-                    }
-                    if (b._segundos_totais !== a._segundos_totais) {
-                        return b._segundos_totais - a._segundos_totais;
-                    }
-                    return String(a.Nome || '').localeCompare(String(b.Nome || ''), 'pt-BR');
-                })
-                .map(({ _segundos_totais, ...item }) => item);
-
-            return callback(null, resultado);
+            return callback(err, null);
         }
-    );
+
+        return callback(null, processarRows(data));
+    });
 }
 
 let verificacaoMetasEmAndamento = false;
@@ -941,9 +1023,16 @@ async function verificarEResetarHorasDomingo(callback) {
             const closedRes = await queryTx(
                 'UPDATE Horarios SET Saida = Entrada WHERE Saida IS NULL'
             );
-            await queryTx(
-                "UPDATE Usuario SET horas = '00:00:00', esta_na_sede = 0, ultimo_reset_horas_em = NOW()"
-            );
+            try {
+                await queryTx(
+                    "UPDATE Usuario SET horas = '00:00:00', ajuste_horas_semana_segundos = 0, esta_na_sede = 0, ultimo_reset_horas_em = NOW()"
+                );
+            } catch (colErr) {
+                if (colErr.code !== 'ER_BAD_FIELD_ERROR') throw colErr;
+                await queryTx(
+                    "UPDATE Usuario SET horas = '00:00:00', esta_na_sede = 0, ultimo_reset_horas_em = NOW()"
+                );
+            }
             const delRes = await queryTx(
                 'DELETE FROM Horarios WHERE Entrada < DATE_SUB(NOW(), INTERVAL 15 DAY)'
             );
@@ -1719,7 +1808,7 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
         return res.status(400).json({ message: 'Modo inválido. Use "definir" ou "somar".' });
     }
 
-    autenticarAdmin(req.body, (authErr, admin) => {
+    autenticarAdmin(req.body, async (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         }
@@ -1727,26 +1816,86 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
             return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
         }
 
-        const sql =
-            modo === 'somar'
-                ? 'UPDATE Usuario SET horas = ADDTIME(horas, ?) WHERE Id = ?'
-                : 'UPDATE Usuario SET horas = ? WHERE Id = ?';
+        const deltaSegundosInformado = horaHHMMSSParaSegundos(horaNormalizada);
 
-        db.query(sql, [horaNormalizada, idUsuarioLimpo], (err, result) => {
-            if (err) {
-                return res.status(500).json({ message: 'Erro ao ajustar horas do membro.' });
-            }
-            if (!result || result.affectedRows === 0) {
+        try {
+            const outcome = await executarEmTransacao(async (queryTx) => {
+                let rows;
+                try {
+                    rows = await queryTx(
+                        'SELECT Id, horas, COALESCE(ajuste_horas_semana_segundos, 0) AS ajuste_semana FROM Usuario WHERE Id = ? LIMIT 1 FOR UPDATE',
+                        [idUsuarioLimpo]
+                    );
+                } catch (colErr) {
+                    if (colErr.code !== 'ER_BAD_FIELD_ERROR') throw colErr;
+                    rows = await queryTx(
+                        'SELECT Id, horas, 0 AS ajuste_semana FROM Usuario WHERE Id = ? LIMIT 1 FOR UPDATE',
+                        [idUsuarioLimpo]
+                    );
+                }
+
+                if (!rows || rows.length === 0) {
+                    return { encontrado: false };
+                }
+
+                const usuario = rows[0];
+                const atualSegundos = horaHHMMSSParaSegundos(usuario.horas);
+                const ajusteSemanaAtual = Number(usuario.ajuste_semana || 0);
+
+                let novoTotalSegundos;
+                let deltaSemanaSegundos;
+
+                if (modo === 'somar') {
+                    novoTotalSegundos = Math.max(0, atualSegundos + deltaSegundosInformado);
+                    deltaSemanaSegundos = novoTotalSegundos - atualSegundos;
+                } else {
+                    novoTotalSegundos = Math.max(0, deltaSegundosInformado);
+                    deltaSemanaSegundos = novoTotalSegundos - atualSegundos;
+                }
+
+                const novoTotalFormatado = formatarSegundosParaHHMMSS(novoTotalSegundos);
+                const novoAjusteSemanaSegundos = ajusteSemanaAtual + deltaSemanaSegundos;
+
+                try {
+                    await queryTx(
+                        'UPDATE Usuario SET horas = ?, ajuste_horas_semana_segundos = ? WHERE Id = ?',
+                        [novoTotalFormatado, novoAjusteSemanaSegundos, idUsuarioLimpo]
+                    );
+                } catch (upColErr) {
+                    if (upColErr.code !== 'ER_BAD_FIELD_ERROR') throw upColErr;
+                    await queryTx(
+                        'UPDATE Usuario SET horas = ? WHERE Id = ?',
+                        [novoTotalFormatado, idUsuarioLimpo]
+                    );
+                }
+
+                return {
+                    encontrado: true,
+                    novoTotalFormatado,
+                    deltaSemanaSegundos,
+                };
+            });
+
+            if (!outcome.encontrado) {
                 return res.status(404).json({ message: 'Membro não encontrado.' });
             }
-            registrarAuditoriaAdmin(admin, 'AJUSTAR_HORAS', `usuarioId=${idUsuarioLimpo}, modo=${modo}, horas=${horaNormalizada}`);
+
+            registrarAuditoriaAdmin(
+                admin,
+                'AJUSTAR_HORAS',
+                `usuarioId=${idUsuarioLimpo}, modo=${modo}, horas=${horaNormalizada}, novoTotal=${outcome.novoTotalFormatado}, deltaSemanaSeg=${outcome.deltaSemanaSegundos}`
+            );
+
             return res.json({
                 message:
                     modo === 'somar'
-                        ? `Adicionado +${horaNormalizada} ao total de horas do membro.`
-                        : `Total de horas do membro definido para ${horaNormalizada}.`,
+                        ? `Adicionado +${horaNormalizada} ao total de horas e às horas da semana do membro.`
+                        : `Total de horas do membro definido para ${outcome.novoTotalFormatado} (semana atualizada).`,
             });
-        });
+        } catch (txErr) {
+            console.error('Erro na transação ao ajustar horas:', txErr);
+            return res.status(500).json({ message: 'Erro ao ajustar horas do membro.' });
+        }
     }, { usuarioIdEhAlvo: true });
 });
 
@@ -1768,12 +1917,22 @@ app.post('/admin/zerar-horas', authLimiter, (req, res) => {
 
         try {
             const outcome = await executarEmTransacao(async (queryTx) => {
-                const sqlUp = idLimpo
+                const sqlUpComAjuste = idLimpo
+                    ? "UPDATE Usuario SET horas = '00:00:00', ajuste_horas_semana_segundos = 0, ultimo_reset_horas_em = NOW() WHERE Id = ?"
+                    : "UPDATE Usuario SET horas = '00:00:00', ajuste_horas_semana_segundos = 0, ultimo_reset_horas_em = NOW()";
+                const sqlUpSemAjuste = idLimpo
                     ? "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW() WHERE Id = ?"
                     : "UPDATE Usuario SET horas = '00:00:00', ultimo_reset_horas_em = NOW()";
                 const paramsUp = idLimpo ? [idLimpo] : [];
 
-                const upRes = await queryTx(sqlUp, paramsUp);
+                let upRes;
+                try {
+                    upRes = await queryTx(sqlUpComAjuste, paramsUp);
+                } catch (colErr) {
+                    if (colErr.code !== 'ER_BAD_FIELD_ERROR') throw colErr;
+                    upRes = await queryTx(sqlUpSemAjuste, paramsUp);
+                }
+
                 if (idLimpo && (!upRes || upRes.affectedRows === 0)) {
                     return { encontrado: false, removidos: 0 };
                 }
