@@ -66,6 +66,7 @@ const db = mysql.createPool({
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME || 'meteoro',
+    timezone: 'Z',
     waitForConnections: true,
     connectionLimit: 10,
     queueLimit: 0,
@@ -145,7 +146,7 @@ db.query('SELECT 1', (err) => {
         console.error('Erro ao conectar ao banco de dados:', err);
         return;
     }
-    console.log('Conectado ao banco de dados com sucesso!');
+    console.log('Conectado ao banco de dados TiDB com sucesso!');
 });
 
 process.on('uncaughtException', (err) => {
@@ -200,6 +201,13 @@ function validarFormatoHoraHHMMSS(valor) {
     if (!match) return null;
     const h = String(Number(match[1])).padStart(2, '0');
     return `${h}:${match[2]}:${match[3]}`;
+}
+
+function horaHHMMSSParaSegundos(valor) {
+    if (!valor) return 0;
+    const partes = String(valor).trim().split(':').map(Number);
+    if (partes.length !== 3 || partes.some((n) => Number.isNaN(n))) return 0;
+    return partes[0] * 3600 + partes[1] * 60 + partes[2];
 }
 
 function calcularDiferencaSegundos(inicio, fim, maxHoras = 12) {
@@ -279,6 +287,7 @@ function formatarDataBR(dataIso) {
     return partes.length === 3 ? `${partes[2]}/${partes[1]}/${partes[0]}` : String(dataIso);
 }
 
+// América/São Paulo é UTC-3 (00:00:00 -03:00 = 03:00:00 UTC)
 function obterIntervaloSemanaBrasilia(dataReferencia = new Date()) {
     const partes = new Intl.DateTimeFormat('en-CA', {
         timeZone: 'America/Sao_Paulo',
@@ -306,7 +315,22 @@ function obterIntervaloSemanaBrasilia(dataReferencia = new Date()) {
     const semanaFim = domingo.toISOString().slice(0, 10);
     const hojeStr = `${map.year}-${map.month}-${map.day}`;
 
-    return { semanaInicio, semanaFim, hojeStr };
+    const inicioSemanaUtc = new Date(`${semanaInicio}T03:00:00.000Z`);
+    const fimSemanaUtc = new Date(`${domingo.toISOString().slice(0, 10)}T03:00:00.000Z`);
+    fimSemanaUtc.setUTCDate(fimSemanaUtc.getUTCDate() + 1);
+
+    const inicioHojeUtc = new Date(`${hojeStr}T03:00:00.000Z`);
+    const fimHojeUtc = new Date(inicioHojeUtc.getTime() + 24 * 60 * 60 * 1000);
+
+    return {
+        semanaInicio,
+        semanaFim,
+        hojeStr,
+        inicioSemanaUtc,
+        fimSemanaUtc,
+        inicioHojeUtc,
+        fimHojeUtc,
+    };
 }
 
 function formatarSegundosParaHHMMSS(totalSegundos) {
@@ -378,7 +402,13 @@ async function enviarEmailBrevo({ toEmail, toName, subject, htmlContent }) {
 }
 
 function buscarDadosSemanaisMembros(callback) {
-    const { semanaInicio, semanaFim, hojeStr } = obterIntervaloSemanaBrasilia();
+    const {
+        semanaInicio,
+        semanaFim,
+        hojeStr,
+        inicioSemanaUtc,
+        fimSemanaUtc,
+    } = obterIntervaloSemanaBrasilia();
 
     const sql = `
         SELECT
@@ -401,7 +431,8 @@ function buscarDadosSemanaisMembros(callback) {
                   AND h.Saida IS NOT NULL
                   AND h.Saida > h.Entrada
                   AND (u.ultimo_reset_horas_em IS NULL OR h.Entrada >= u.ultimo_reset_horas_em)
-                  AND DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) BETWEEN ? AND ?
+                  AND h.Entrada >= ?
+                  AND h.Entrada < ?
             ), 0) AS segundos_fechados_semana,
             COALESCE((
                 SELECT SUM(
@@ -414,7 +445,8 @@ function buscarDadosSemanaisMembros(callback) {
                 WHERE h.IdUsuario = u.Id
                   AND h.Saida IS NULL
                   AND (u.ultimo_reset_horas_em IS NULL OR h.Entrada >= u.ultimo_reset_horas_em)
-                  AND DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) BETWEEN ? AND ?
+                  AND h.Entrada >= ?
+                  AND h.Entrada < ?
             ), 0) AS segundos_aberto_semana,
             COALESCE((
                 SELECT sm.meta_horas
@@ -443,53 +475,75 @@ function buscarDadosSemanaisMembros(callback) {
                 LIMIT 1
             ) AS descricao_ferias
         FROM Usuario u
-        ORDER BY u.horas DESC
     `;
 
     db.query(
         sql,
-        [semanaInicio, semanaFim, semanaInicio, semanaFim, semanaInicio, semanaInicio, hojeStr, hojeStr],
+        [
+            inicioSemanaUtc,
+            fimSemanaUtc,
+            inicioSemanaUtc,
+            fimSemanaUtc,
+            semanaInicio,
+            semanaInicio,
+            hojeStr,
+            hojeStr,
+        ],
         (err, data) => {
             if (err) {
                 return callback(err, null);
             }
 
-            const resultado = (data || []).map((row) => {
-                const emFerias = Number(row.em_ferias) === 1;
-                const metaHoras = emFerias ? 0 : Number(row.meta_configurada ?? 4);
-                const segundosFechados = Number(row.segundos_fechados_semana || 0);
-                const segundosAberto = Number(row.segundos_aberto_semana || 0);
-                const segundosSemana = segundosFechados + segundosAberto;
-                const cumpridaSemana = segundosSemana >= metaHoras * 3600;
-                const jaNotificadoSemana =
-                    row.ultima_meta_notificada_semana &&
-                    String(row.ultima_meta_notificada_semana).slice(0, 10) === semanaInicio;
-                const jaNotificadoPendenciaSemana =
-                    row.ultima_pendencia_notificada_semana &&
-                    String(row.ultima_pendencia_notificada_semana).slice(0, 10) === semanaInicio;
+            const resultado = (data || [])
+                .map((row) => {
+                    const emFerias = Number(row.em_ferias) === 1;
+                    const metaHoras = emFerias ? 0 : Number(row.meta_configurada ?? 4);
+                    const segundosFechados = Number(row.segundos_fechados_semana || 0);
+                    const segundosAberto = Number(row.segundos_aberto_semana || 0);
+                    const segundosSemana = segundosFechados + segundosAberto;
+                    const cumpridaSemana = segundosSemana >= metaHoras * 3600;
+                    const jaNotificadoSemana =
+                        row.ultima_meta_notificada_semana &&
+                        String(row.ultima_meta_notificada_semana).slice(0, 10) === semanaInicio;
+                    const jaNotificadoPendenciaSemana =
+                        row.ultima_pendencia_notificada_semana &&
+                        String(row.ultima_pendencia_notificada_semana).slice(0, 10) === semanaInicio;
 
-                return {
-                    Id: row.Id,
-                    Nome: row.Nome,
-                    Email: row.Email,
-                    Cargo: row.Cargo,
-                    horas: row.horas,
-                    semana_inicio: semanaInicio,
-                    semana_fim: semanaFim,
-                    horas_semana: formatarSegundosParaHHMMSS(segundosSemana),
-                    horas_fechadas_semana: formatarSegundosParaHHMMSS(segundosFechados),
-                    horas_aberto_semana: formatarSegundosParaHHMMSS(segundosAberto),
-                    segundos_semana: segundosSemana,
-                    segundos_fechados_semana: segundosFechados,
-                    segundos_aberto_semana: segundosAberto,
-                    meta_semanal_horas: metaHoras,
-                    motivo_semana: emFerias ? (row.descricao_ferias || 'Período de férias') : (row.motivo_semana || null),
-                    em_ferias: emFerias,
-                    cumprida_semana: cumpridaSemana,
-                    ja_notificado_semana: jaNotificadoSemana,
-                    ja_notificado_pendencia_semana: jaNotificadoPendenciaSemana,
-                };
-            });
+                    return {
+                        Id: row.Id,
+                        Nome: row.Nome,
+                        Email: row.Email,
+                        Cargo: row.Cargo,
+                        horas: row.horas,
+                        _segundos_totais: horaHHMMSSParaSegundos(row.horas),
+                        semana_inicio: semanaInicio,
+                        semana_fim: semanaFim,
+                        horas_semana: formatarSegundosParaHHMMSS(segundosSemana),
+                        horas_fechadas_semana: formatarSegundosParaHHMMSS(segundosFechados),
+                        horas_aberto_semana: formatarSegundosParaHHMMSS(segundosAberto),
+                        segundos_semana: segundosSemana,
+                        segundos_fechados_semana: segundosFechados,
+                        segundos_aberto_semana: segundosAberto,
+                        meta_semanal_horas: metaHoras,
+                        motivo_semana: emFerias
+                            ? (row.descricao_ferias || 'Período de férias')
+                            : (row.motivo_semana || null),
+                        em_ferias: emFerias,
+                        cumprida_semana: cumpridaSemana,
+                        ja_notificado_semana: jaNotificadoSemana,
+                        ja_notificado_pendencia_semana: jaNotificadoPendenciaSemana,
+                    };
+                })
+                .sort((a, b) => {
+                    if (b.segundos_semana !== a.segundos_semana) {
+                        return b.segundos_semana - a.segundos_semana;
+                    }
+                    if (b._segundos_totais !== a._segundos_totais) {
+                        return b._segundos_totais - a._segundos_totais;
+                    }
+                    return String(a.Nome || '').localeCompare(String(b.Nome || ''), 'pt-BR');
+                })
+                .map(({ _segundos_totais, ...item }) => item);
 
             return callback(null, resultado);
         }
@@ -901,6 +955,8 @@ function limparPontosExpirados(callback) {
     }
 
     limpezaEmAndamento = true;
+    const { inicioHojeUtc, fimHojeUtc } = obterIntervaloSemanaBrasilia();
+    const { hora: horaBrasilia } = obterAgoraBrasilia();
 
     const sqlBuscarExpirados = `
         SELECT h.Id AS HorarioId, h.Entrada, u.Id AS UsuarioId, u.Nome, u.Email
@@ -908,12 +964,12 @@ function limparPontosExpirados(callback) {
         INNER JOIN Usuario u ON u.Id = h.IdUsuario
         WHERE h.Saida IS NULL
           AND (
-              DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) < DATE(CONVERT_TZ(NOW(), '+00:00', '-03:00'))
-              OR HOUR(CONVERT_TZ(NOW(), '+00:00', '-03:00')) >= 19
+              h.Entrada < ?
+              OR (? >= 19 AND h.Entrada >= ? AND h.Entrada < ?)
           )
     `;
 
-    db.query(sqlBuscarExpirados, async (err, registros) => {
+    db.query(sqlBuscarExpirados, [inicioHojeUtc, horaBrasilia, inicioHojeUtc, fimHojeUtc], async (err, registros) => {
         if (err) {
             console.error('Erro ao buscar pontos expirados:', err.code || err.message);
             atualizarEstadoJob('limpezaExpirados', false, err.code || err.message);
@@ -1505,6 +1561,8 @@ app.post('/admin/resumo-dia', authLimiter, (req, res) => {
             return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
         }
 
+        const { inicioHojeUtc, fimHojeUtc } = obterIntervaloSemanaBrasilia();
+
         const sql = `
             SELECT
                 h.Id AS HorarioId,
@@ -1519,11 +1577,11 @@ app.post('/admin/resumo-dia', authLimiter, (req, res) => {
                 h.aviso_ponto_aberto_enviado
             FROM Horarios h
             INNER JOIN Usuario u ON u.Id = h.IdUsuario
-            WHERE DATE(CONVERT_TZ(h.Entrada, '+00:00', '-03:00')) = DATE(CONVERT_TZ(NOW(), '+00:00', '-03:00'))
+            WHERE h.Entrada >= ? AND h.Entrada < ?
             ORDER BY h.Entrada DESC
         `;
 
-        db.query(sql, (err, rows) => {
+        db.query(sql, [inicioHojeUtc, fimHojeUtc], (err, rows) => {
             if (err) {
                 console.error('Erro ao consultar resumo do dia:', err);
                 return res.status(500).json({ message: 'Erro ao buscar registros do dia.' });
