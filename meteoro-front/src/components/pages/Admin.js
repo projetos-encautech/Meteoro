@@ -45,17 +45,24 @@ const COLD_START_DELAY_MS = 3500;
 
 const Perm = {
   u: "usuario",
+  admin: "admin",
 };
 
 export function checkPermissoes(path, p, configuracoesExtra) {
-  if (p === null || p === undefined) {
+  if (p === null || p === undefined || p === false) {
     return false;
   }
 
   switch (path) {
     case "/admin":
-      return p === Perm.u && Boolean(configuracoesExtra?.whatsapp_v2);
+      if (typeof p === "object" && p !== null) {
+        return Number(p.isAdmin) === 1;
+      }
+      return p === Perm.admin || p === Perm.u;
     default:
+      if (configuracoesExtra && typeof configuracoesExtra.permitir === "boolean") {
+        return configuracoesExtra.permitir;
+      }
       return true;
   }
 }
