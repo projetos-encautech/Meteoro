@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   CDBSidebar,
   CDBSidebarHeader,
@@ -20,18 +20,22 @@ const Sidebar = () => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const [usuarioId, setUsuarioId] = useState(() => obterUsuarioAtivoSessao());
-  const [isAdmin, setIsAdmin] = useState(() => obterAdminSessao());
+  const [isAdmin, setIsAdmin] = useState(() => Boolean(obterAdminSessao()));
+
+  const atualizarSessao = useCallback(() => {
+    setUsuarioId(obterUsuarioAtivoSessao());
+    setIsAdmin(Boolean(obterAdminSessao()));
+  }, []);
 
   useEffect(() => {
-    const atualizarSessao = () => {
-      setUsuarioId(obterUsuarioAtivoSessao());
-      setIsAdmin(obterAdminSessao());
-    };
-
     atualizarSessao();
     window.addEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
-    return () => window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
-  }, []);
+    window.addEventListener('storage', atualizarSessao);
+    return () => {
+      window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, atualizarSessao);
+      window.removeEventListener('storage', atualizarSessao);
+    };
+  }, [atualizarSessao]);
 
   function handleSair() {
     salvarUsuarioAtivoSessao(null);
