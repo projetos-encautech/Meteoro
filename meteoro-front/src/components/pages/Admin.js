@@ -29,7 +29,6 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import SearchIcon from "@mui/icons-material/Search";
 import ClearIcon from "@mui/icons-material/Clear";
-import LogoutIcon from "@mui/icons-material/Logout";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import axios from "axios";
@@ -259,12 +258,6 @@ function Admin() {
     setIsAdminForm(false);
     setPrimeiroLoginForm(true);
   };
-
-  function handleSair() {
-    limparColdStartTimer();
-    salvarUsuarioAtivoSessao(null);
-    navigate("/", { replace: true });
-  }
 
   const tratarErroAdmin = useCallback(
     (err, mensagemPadrao) => {
@@ -861,25 +854,6 @@ function Admin() {
                 fullWidth
               >
                 {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
-              </Button>
-              <Button
-                type="button"
-                variant="outlined"
-                color="inherit"
-                startIcon={<LogoutIcon />}
-                onClick={handleSair}
-                fullWidth
-              >
-                Sair
-              </Button>
-              <Button
-                type="button"
-                variant="outlined"
-                color="secondary"
-                onClick={() => navigate("/presenca")}
-                fullWidth
-              >
-                Voltar para Presença
               </Button>
             </Stack>
           </Box>
