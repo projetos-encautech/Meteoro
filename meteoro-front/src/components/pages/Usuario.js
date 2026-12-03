@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
@@ -34,12 +34,21 @@ function User() {
   const [usuarioId, setUsuarioId] = useState(() => obterUsuarioAtivoSessao());
   const [nomeMembro, setNomeMembro] = useState("");
   const [atualizacaoKey, setAtualizacaoKey] = useState(0);
+  const desmontadoRef = useRef(false);
+
+  useEffect(() => {
+    desmontadoRef.current = false;
+    return () => {
+      desmontadoRef.current = true;
+    };
+  }, []);
 
   useEffect(() => {
     const syncSessao = () => {
       const idAtual = obterUsuarioAtivoSessao();
       setUsuarioId(idAtual);
       if (!idAtual) {
+        setNomeMembro("");
         navigate("/", { replace: true });
       }
     };
@@ -55,21 +64,40 @@ function User() {
 
   const buscarNomeMembro = useCallback(async () => {
     if (!usuarioId) return;
+
     try {
-      const res = await axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 });
-      const lista = Array.isArray(res.data) ? res.data : [];
-      const encontrado = lista.find((m) => String(m.Id) === String(usuarioId));
-      if (encontrado?.Nome) {
-        setNomeMembro(encontrado.Nome);
+      const resPresentes = await axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 });
+      if (desmontadoRef.current) return;
+
+      const listaPresentes = Array.isArray(resPresentes.data) ? resPresentes.data : [];
+      const encontradoPresente = listaPresentes.find((m) => String(m.Id) === String(usuarioId));
+      if (encontradoPresente?.Nome) {
+        setNomeMembro(encontradoPresente.Nome);
+        return;
+      }
+
+      const resRanking = await axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 });
+      if (desmontadoRef.current) return;
+
+      const listaRanking = Array.isArray(resRanking.data) ? resRanking.data : [];
+      const encontradoRanking = listaRanking.find((m) => String(m.Id) === String(usuarioId));
+      if (encontradoRanking?.Nome) {
+        setNomeMembro(encontradoRanking.Nome);
       }
     } catch {
-      // Mantém saudação genérica caso a lista não tenha o nome no momento
+      // Mantém saudação genérica caso as endpoints não respondam no momento
     }
   }, [usuarioId]);
 
   useEffect(() => {
     buscarNomeMembro();
-  }, [buscarNomeMembro, atualizacaoKey]);
+  }, [buscarNomeMembro]);
+
+  useEffect(() => {
+    if (!nomeMembro && atualizacaoKey > 0) {
+      buscarNomeMembro();
+    }
+  }, [nomeMembro, atualizacaoKey, buscarNomeMembro]);
 
   function handleSair() {
     salvarUsuarioAtivoSessao(null);
