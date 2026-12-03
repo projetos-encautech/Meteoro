@@ -1,6 +1,5 @@
 import React, { useState, useCallback, useMemo, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
-import Container from "@mui/material/Container";
 import Box from "@mui/material/Box";
 import Paper from "@mui/material/Paper";
 import Typography from "@mui/material/Typography";
@@ -34,6 +33,8 @@ import VisibilityOff from "@mui/icons-material/VisibilityOff";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import axios from "axios";
+
+import Sidebar from "../Sidebar";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 const COLD_START_DELAY_MS = 3500;
@@ -750,211 +751,136 @@ function Admin() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <Container maxWidth="lg" sx={{ py: { xs: 2, md: 4 }, px: { xs: 1.5, sm: 3 } }}>
+      <Box
+        sx={{
+          display: "flex",
+          flexDirection: { xs: "column", md: "row" },
+          minHeight: "100vh",
+          width: "100%",
+          overflowX: "hidden",
+        }}
+      >
+        <Sidebar />
+
         <Box
+          component="main"
           sx={{
-            display: "flex",
-            flexDirection: { xs: "column", md: "row" },
-            justifyContent: "space-between",
-            alignItems: { xs: "stretch", md: "center" },
-            mb: 3,
-            gap: 2,
+            flex: 1,
+            minWidth: 0,
+            maxWidth: 1200,
+            width: "100%",
+            mx: "auto",
+            py: { xs: 2, md: 4 },
+            px: { xs: 1.5, sm: 3 },
           }}
         >
-          <Box>
-            <Typography variant="h4" fontWeight={700} sx={{ fontSize: { xs: "1.6rem", md: "2.125rem" } }}>
-              Administração - Meteoro
-            </Typography>
-            <Typography variant="body2" color="text.secondary">
-              Usuários, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
-            </Typography>
-          </Box>
-          <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
-            {autenticado && (
-              <>
-                <Button
-                  type="button"
-                  variant="contained"
-                  color="primary"
-                  disabled={bloqueadoPainel}
-                  onClick={() => carregarDadosAdmin()}
-                  fullWidth
-                >
-                  {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outlined"
-                  color="inherit"
-                  disabled={bloqueadoPainel}
-                  onClick={handleSairAdmin}
-                  fullWidth
-                >
-                  Sair
-                </Button>
-              </>
-            )}
-            <Button
-              type="button"
-              variant="outlined"
-              color="secondary"
-              onClick={() => navigate("/presenca")}
-              fullWidth
-            >
-              Voltar para Presença
-            </Button>
-          </Stack>
-        </Box>
-
-        <Box sx={{ mb: 2 }}>
-          <Collapse in={alerta.open}>
-            <Alert severity={alerta.severity} onClose={fecharAlerta}>
-              {alerta.message}
-            </Alert>
-          </Collapse>
-        </Box>
-
-        {!autenticado && (
-          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
-            <Typography variant="h6" fontWeight={600} sx={{ mb: 2 }}>
-              Autenticação Administrativa
-            </Typography>
-            <Box component="form" onSubmit={carregarDadosAdmin}>
-              <Grid container spacing={2} alignItems="center">
-                <Grid item xs={12} md={5}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    type="email"
-                    label="E-mail do Administrador"
-                    placeholder="seu.email@encautech.com"
-                    value={adminEmail}
-                    disabled={bloqueadoPainel}
-                    onChange={(e) => setAdminEmail(e.target.value)}
-                  />
-                </Grid>
-                <Grid item xs={12} md={4}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    type={mostrarSenhaAdmin ? "text" : "password"}
-                    label="Senha do Administrador"
-                    value={adminSenha}
-                    disabled={bloqueadoPainel}
-                    onChange={(e) => setAdminSenha(e.target.value)}
-                    InputProps={{
-                      endAdornment: (
-                        <InputAdornment position="end">
-                          <IconButton
-                            size="small"
-                            aria-label="Alternar visibilidade da senha do administrador"
-                            onClick={() => setMostrarSenhaAdmin((prev) => !prev)}
-                            edge="end"
-                            disabled={bloqueadoPainel}
-                          >
-                            {mostrarSenhaAdmin ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
-                          </IconButton>
-                        </InputAdornment>
-                      ),
-                    }}
-                  />
-                </Grid>
-                <Grid item xs={12} md={3}>
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: { xs: "column", md: "row" },
+              justifyContent: "space-between",
+              alignItems: { xs: "stretch", md: "center" },
+              mb: 3,
+              gap: 2,
+            }}
+          >
+            <Box>
+              <Typography variant="h4" fontWeight={700} sx={{ fontSize: { xs: "1.6rem", md: "2.125rem" } }}>
+                Administração - Meteoro
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Usuários, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
+              </Typography>
+            </Box>
+            <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
+              {autenticado && (
+                <>
                   <Button
-                    type="submit"
-                    fullWidth
+                    type="button"
                     variant="contained"
                     color="primary"
                     disabled={bloqueadoPainel}
-                    sx={{ minHeight: 40 }}
+                    onClick={() => carregarDadosAdmin()}
+                    fullWidth
                   >
-                    {carregandoResumo ? "Carregando..." : "Acessar Painel"}
+                    {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
                   </Button>
-                </Grid>
-              </Grid>
-            </Box>
-          </Paper>
-        )}
-
-        {autenticado && (
-          <>
-            {/* Controle de Tempo Mínimo de Ponto */}
-            <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: { xs: "column", sm: "row" },
-                  justifyContent: "space-between",
-                  alignItems: { xs: "flex-start", sm: "center" },
-                  gap: 1,
-                  mb: 1,
-                }}
+                  <Button
+                    type="button"
+                    variant="outlined"
+                    color="inherit"
+                    disabled={bloqueadoPainel}
+                    onClick={handleSairAdmin}
+                    fullWidth
+                  >
+                    Sair
+                  </Button>
+                </>
+              )}
+              <Button
+                type="button"
+                variant="outlined"
+                color="secondary"
+                onClick={() => navigate("/presenca")}
+                fullWidth
               >
-                <Typography variant="h6" fontWeight={600}>
-                  Tempo Mínimo de Ponto para Contabilizar Horas
-                </Typography>
-                <Chip
-                  label={`Atual: ${tempoMinimoAtivo} min`}
-                  color={tempoMinimoAtivo > 0 ? "primary" : "default"}
-                  size="small"
-                />
-              </Box>
-              <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                Se o membro tentar fechar o ponto antes desse tempo, receberá o aviso para fechar sem contabilizar horas ou continuar com o ponto aberto. Use 0 para desativar o mínimo.
+                Voltar para Presença
+              </Button>
+            </Stack>
+          </Box>
+
+          <Box sx={{ mb: 2 }}>
+            <Collapse in={alerta.open}>
+              <Alert severity={alerta.severity} onClose={fecharAlerta}>
+                {alerta.message}
+              </Alert>
+            </Collapse>
+          </Box>
+
+          {!autenticado && (
+            <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
+              <Typography variant="h6" fontWeight={600} sx={{ mb: 2 }}>
+                Autenticação Administrativa
               </Typography>
-              <Box component="form" onSubmit={handleSalvarMinimoPonto}>
+              <Box component="form" onSubmit={carregarDadosAdmin}>
                 <Grid container spacing={2} alignItems="center">
-                  <Grid item xs={12} sm={4} md={3}>
+                  <Grid item xs={12} md={5}>
                     <TextField
                       fullWidth
                       size="small"
-                      type="number"
-                      label="Mínimo (minutos)"
-                      value={tempoMinimoMinutos}
-                      disabled={salvandoMinimoPonto}
-                      onChange={(e) => setTempoMinimoMinutos(e.target.value)}
-                      inputProps={{ min: 0, max: 240, step: 1 }}
+                      type="email"
+                      label="E-mail do Administrador"
+                      placeholder="seu.email@encautech.com"
+                      value={adminEmail}
+                      disabled={bloqueadoPainel}
+                      onChange={(e) => setAdminEmail(e.target.value)}
                     />
                   </Grid>
-                  <Grid item xs={12} sm={8} md={6}>
-                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="outlined"
-                        disabled={salvandoMinimoPonto}
-                        onClick={() => setTempoMinimoMinutos("0")}
-                      >
-                        0 min
-                      </Button>
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="outlined"
-                        disabled={salvandoMinimoPonto}
-                        onClick={() => setTempoMinimoMinutos("15")}
-                      >
-                        15 min
-                      </Button>
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="outlined"
-                        disabled={salvandoMinimoPonto}
-                        onClick={() => setTempoMinimoMinutos("30")}
-                      >
-                        30 min
-                      </Button>
-                      <Button
-                        type="button"
-                        size="small"
-                        variant="outlined"
-                        disabled={salvandoMinimoPonto}
-                        onClick={() => setTempoMinimoMinutos("60")}
-                      >
-                        60 min
-                      </Button>
-                    </Stack>
+                  <Grid item xs={12} md={4}>
+                    <TextField
+                      fullWidth
+                      size="small"
+                      type={mostrarSenhaAdmin ? "text" : "password"}
+                      label="Senha do Administrador"
+                      value={adminSenha}
+                      disabled={bloqueadoPainel}
+                      onChange={(e) => setAdminSenha(e.target.value)}
+                      InputProps={{
+                        endAdornment: (
+                          <InputAdornment position="end">
+                            <IconButton
+                              size="small"
+                              aria-label="Alternar visibilidade da senha do administrador"
+                              onClick={() => setMostrarSenhaAdmin((prev) => !prev)}
+                              edge="end"
+                              disabled={bloqueadoPainel}
+                            >
+                              {mostrarSenhaAdmin ? <VisibilityOff fontSize="small" /> : <Visibility fontSize="small" />}
+                            </IconButton>
+                          </InputAdornment>
+                        ),
+                      }}
+                    />
                   </Grid>
                   <Grid item xs={12} md={3}>
                     <Button
@@ -962,850 +888,948 @@ function Admin() {
                       fullWidth
                       variant="contained"
                       color="primary"
-                      disabled={salvandoMinimoPonto}
+                      disabled={bloqueadoPainel}
                       sx={{ minHeight: 40 }}
                     >
-                      {salvandoMinimoPonto ? "Salvando..." : "Salvar Mínimo"}
+                      {carregandoResumo ? "Carregando..." : "Acessar Painel"}
                     </Button>
                   </Grid>
                 </Grid>
               </Box>
             </Paper>
+          )}
 
-            <Paper ref={formUsuarioRef} elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
-              <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
-                {editandoUsuarioId ? `Editar Usuário (ID #${editandoUsuarioId})` : "Adicionar Novo Usuário"}
-              </Typography>
-              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
-                {editandoUsuarioId
-                  ? "Deixe a senha em branco para manter a senha atual do membro."
-                  : "Se não preencher a senha inicial, será definida como 123456 e exigirá troca no primeiro acesso."}
-              </Typography>
-              <Divider sx={{ mb: 2 }} />
-
-              <Box component="form" onSubmit={handleSalvarUsuario}>
-                <Grid container spacing={2} alignItems="center">
-                  <Grid item xs={12} sm={6} md={3}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      label="Nome Completo"
-                      value={nomeUsuarioForm}
-                      disabled={salvandoUsuario || zerandoHoras}
-                      onChange={(e) => setNomeUsuarioForm(e.target.value)}
-                    />
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      type="email"
-                      label="E-mail"
-                      value={emailUsuarioForm}
-                      disabled={salvandoUsuario || zerandoHoras}
-                      onChange={(e) => setEmailUsuarioForm(e.target.value)}
-                    />
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      label="Cargo"
-                      placeholder="Ex.: Trainee, Diretor..."
-                      value={cargoUsuarioForm}
-                      disabled={salvandoUsuario || zerandoHoras}
-                      onChange={(e) => setCargoUsuarioForm(e.target.value)}
-                    />
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={3}>
-                    <TextField
-                      fullWidth
-                      size="small"
-                      type="password"
-                      label={editandoUsuarioId ? "Nova Senha (opcional)" : "Senha Inicial (opcional)"}
-                      placeholder="Mínimo 6 caracteres"
-                      value={senhaUsuarioForm}
-                      disabled={salvandoUsuario || zerandoHoras}
-                      onChange={(e) => setSenhaUsuarioForm(e.target.value)}
-                    />
-                  </Grid>
-
-                  <Grid item xs={12} sm={6} md={3}>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={isAdminForm}
-                          disabled={salvandoUsuario || zerandoHoras}
-                          onChange={(e) => setIsAdminForm(e.target.checked)}
-                        />
-                      }
-                      label="Administrador (isAdmin)"
-                    />
-                  </Grid>
-                  <Grid item xs={12} sm={6} md={4}>
-                    <FormControlLabel
-                      control={
-                        <Checkbox
-                          checked={primeiroLoginForm}
-                          disabled={salvandoUsuario || zerandoHoras}
-                          onChange={(e) => setPrimeiroLoginForm(e.target.checked)}
-                        />
-                      }
-                      label="Exigir troca de senha no 1º acesso"
-                    />
-                  </Grid>
-                  <Grid item xs={12} md={5}>
-                    <Stack
-                      direction={{ xs: "column", sm: "row" }}
-                      spacing={1}
-                      justifyContent={{ xs: "stretch", md: "flex-end" }}
-                    >
-                      {editandoUsuarioId && (
+          {autenticado && (
+            <>
+              {/* Controle de Tempo Mínimo de Ponto */}
+              <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: { xs: "column", sm: "row" },
+                    justifyContent: "space-between",
+                    alignItems: { xs: "flex-start", sm: "center" },
+                    gap: 1,
+                    mb: 1,
+                  }}
+                >
+                  <Typography variant="h6" fontWeight={600}>
+                    Tempo Mínimo de Ponto para Contabilizar Horas
+                  </Typography>
+                  <Chip
+                    label={`Atual: ${tempoMinimoAtivo} min`}
+                    color={tempoMinimoAtivo > 0 ? "primary" : "default"}
+                    size="small"
+                  />
+                </Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Se o membro tentar fechar o ponto antes desse tempo, receberá o aviso para fechar sem contabilizar horas ou continuar com o ponto aberto. Use 0 para desativar o mínimo.
+                </Typography>
+                <Box component="form" onSubmit={handleSalvarMinimoPonto}>
+                  <Grid container spacing={2} alignItems="center">
+                    <Grid item xs={12} sm={4} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="number"
+                        label="Mínimo (minutos)"
+                        value={tempoMinimoMinutos}
+                        disabled={salvandoMinimoPonto}
+                        onChange={(e) => setTempoMinimoMinutos(e.target.value)}
+                        inputProps={{ min: 0, max: 240, step: 1 }}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={8} md={6}>
+                      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
                         <Button
                           type="button"
+                          size="small"
                           variant="outlined"
-                          color="inherit"
-                          disabled={salvandoUsuario || zerandoHoras}
-                          onClick={limparFormularioUsuario}
-                          fullWidth
+                          disabled={salvandoMinimoPonto}
+                          onClick={() => setTempoMinimoMinutos("0")}
                         >
-                          Cancelar Edição
+                          0 min
                         </Button>
-                      )}
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="outlined"
+                          disabled={salvandoMinimoPonto}
+                          onClick={() => setTempoMinimoMinutos("15")}
+                        >
+                          15 min
+                        </Button>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="outlined"
+                          disabled={salvandoMinimoPonto}
+                          onClick={() => setTempoMinimoMinutos("30")}
+                        >
+                          30 min
+                        </Button>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="outlined"
+                          disabled={salvandoMinimoPonto}
+                          onClick={() => setTempoMinimoMinutos("60")}
+                        >
+                          60 min
+                        </Button>
+                      </Stack>
+                    </Grid>
+                    <Grid item xs={12} md={3}>
                       <Button
                         type="submit"
+                        fullWidth
                         variant="contained"
                         color="primary"
-                        disabled={salvandoUsuario || zerandoHoras}
-                        fullWidth
+                        disabled={salvandoMinimoPonto}
+                        sx={{ minHeight: 40 }}
                       >
-                        {salvandoUsuario
-                          ? "Salvando..."
-                          : editandoUsuarioId
-                          ? "Salvar Alterações"
-                          : "Adicionar Usuário"}
+                        {salvandoMinimoPonto ? "Salvando..." : "Salvar Mínimo"}
                       </Button>
-                    </Stack>
+                    </Grid>
                   </Grid>
-                </Grid>
-              </Box>
+                </Box>
+              </Paper>
 
-              <Divider sx={{ my: 3 }} />
-
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: { xs: "column", sm: "row" },
-                  justifyContent: "space-between",
-                  alignItems: { xs: "stretch", sm: "center" },
-                  gap: 1.5,
-                  mb: 2,
-                }}
-              >
-                <Typography variant="subtitle1" fontWeight={600}>
-                  Usuários do Sistema ({usuariosFiltrados.length}/{usuariosLista.length})
+              <Paper ref={formUsuarioRef} elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
+                <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
+                  {editandoUsuarioId ? `Editar Usuário (ID #${editandoUsuarioId})` : "Adicionar Novo Usuário"}
                 </Typography>
-                <TextField
-                  size="small"
-                  placeholder="Buscar nome, e-mail ou cargo..."
-                  value={buscaUsuario}
-                  onChange={(e) => setBuscaUsuario(e.target.value)}
-                  sx={{ minWidth: { xs: "100%", sm: 280 } }}
-                  InputProps={{
-                    startAdornment: (
-                      <InputAdornment position="start">
-                        <SearchIcon fontSize="small" />
-                      </InputAdornment>
-                    ),
-                    endAdornment: buscaUsuario ? (
-                      <InputAdornment position="end">
-                        <IconButton size="small" onClick={() => setBuscaUsuario("")} aria-label="Limpar busca">
-                          <ClearIcon fontSize="small" />
-                        </IconButton>
-                      </InputAdornment>
-                    ) : null,
-                  }}
-                />
-              </Box>
+                <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+                  {editandoUsuarioId
+                    ? "Deixe a senha em branco para manter a senha atual do membro."
+                    : "Se não preencher a senha inicial, será definida como 123456 e exigirá troca no primeiro acesso."}
+                </Typography>
+                <Divider sx={{ mb: 2 }} />
 
-              {/* Lista em cards no mobile */}
-              <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
-                {usuariosFiltrados.length === 0 ? (
-                  <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
-                    <Typography variant="body2" color="text.secondary">
-                      Nenhum usuário encontrado.
-                    </Typography>
-                  </Paper>
-                ) : (
-                  usuariosFiltrados.map((usr) => {
-                    const ehAdmin = Number(usr.isAdmin) === 1;
-                    return (
-                      <Paper key={usr.Id} variant="outlined" sx={{ p: 2 }}>
-                        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
-                          <Box>
-                            <Typography variant="subtitle2" fontWeight={700}>
-                              #{usr.Id} · {usr.Nome}
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary" sx={{ wordBreak: "break-word" }}>
-                              {usr.Email}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" display="block">
-                              {usr.Cargo} · Total: <strong>{usr.horas || "00:00:00"}</strong>
-                            </Typography>
-                          </Box>
-                          <Chip
-                            label={ehAdmin ? "Admin" : "Membro"}
-                            color={ehAdmin ? "secondary" : "default"}
-                            size="small"
-                          />
-                        </Box>
-                        <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="primary"
-                            startIcon={<EditOutlinedIcon fontSize="small" />}
-                            disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
-                            onClick={() => iniciarEdicaoUsuario(usr)}
-                            fullWidth
-                          >
-                            Editar
-                          </Button>
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            color="error"
-                            startIcon={<DeleteOutlineIcon fontSize="small" />}
-                            disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
-                            onClick={() => handleExcluirUsuario(usr)}
-                            fullWidth
-                          >
-                            Excluir
-                          </Button>
-                        </Stack>
-                      </Paper>
-                    );
-                  })
-                )}
-              </Stack>
-
-              {/* Tabela no desktop */}
-              <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell><strong>ID</strong></TableCell>
-                      <TableCell><strong>Nome</strong></TableCell>
-                      <TableCell><strong>E-mail</strong></TableCell>
-                      <TableCell><strong>Cargo</strong></TableCell>
-                      <TableCell><strong>Horas</strong></TableCell>
-                      <TableCell><strong>Perfil</strong></TableCell>
-                      <TableCell align="right"><strong>Ações</strong></TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {usuariosFiltrados.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
-                          Nenhum usuário encontrado.
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      usuariosFiltrados.map((usr) => {
-                        const ehAdmin = Number(usr.isAdmin) === 1;
-                        return (
-                          <TableRow key={usr.Id}>
-                            <TableCell>{usr.Id}</TableCell>
-                            <TableCell>{usr.Nome}</TableCell>
-                            <TableCell>{usr.Email}</TableCell>
-                            <TableCell>{usr.Cargo}</TableCell>
-                            <TableCell>{usr.horas || "00:00:00"}</TableCell>
-                            <TableCell>
-                              <Chip
-                                label={ehAdmin ? "Admin" : "Membro"}
-                                color={ehAdmin ? "secondary" : "default"}
-                                size="small"
-                              />
-                            </TableCell>
-                            <TableCell align="right">
-                              <IconButton
-                                size="small"
-                                color="primary"
-                                disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
-                                onClick={() => iniciarEdicaoUsuario(usr)}
-                                title="Editar usuário"
-                              >
-                                <EditOutlinedIcon fontSize="small" />
-                              </IconButton>
-                              <IconButton
-                                size="small"
-                                color="error"
-                                disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
-                                onClick={() => handleExcluirUsuario(usr)}
-                                title="Excluir usuário"
-                              >
-                                <DeleteOutlineIcon fontSize="small" />
-                              </IconButton>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })
-                    )}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </Paper>
-
-            <Grid container spacing={3} sx={{ mb: 3 }}>
-              <Grid item xs={12} md={5}>
-                <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
-                  <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
-                    Resumo de Hoje
-                  </Typography>
-                  <Divider sx={{ mb: 2 }} />
-                  <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
-                    <Chip label={`Registros hoje: ${registrosDia.length}`} color="primary" variant="outlined" />
-                    <Chip
-                      label={`Pontos abertos: ${pontosAbertos.length}`}
-                      color={pontosAbertos.length > 0 ? "warning" : "success"}
-                    />
-                  </Stack>
-                  <FormControlLabel
-                    control={
-                      <Checkbox
-                        checked={contabilizarAoFechar}
-                        disabled={zerandoHoras}
-                        onChange={(e) => setContabilizarAoFechar(e.target.checked)}
+                <Box component="form" onSubmit={handleSalvarUsuario}>
+                  <Grid container spacing={2} alignItems="center">
+                    <Grid item xs={12} sm={6} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Nome Completo"
+                        value={nomeUsuarioForm}
+                        disabled={salvandoUsuario || zerandoHoras}
+                        onChange={(e) => setNomeUsuarioForm(e.target.value)}
                       />
-                    }
-                    label="Contabilizar horas até agora ao encerrar ponto manualmente"
-                  />
-                  <Typography variant="caption" color="text.secondary" display="block">
-                    Desmarcado: encerra o ponto sem somar horas no ranking (recomendado para pontos esquecidos).
-                  </Typography>
-                </Paper>
-              </Grid>
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="email"
+                        label="E-mail"
+                        value={emailUsuarioForm}
+                        disabled={salvandoUsuario || zerandoHoras}
+                        onChange={(e) => setEmailUsuarioForm(e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Cargo"
+                        placeholder="Ex.: Trainee, Diretor..."
+                        value={cargoUsuarioForm}
+                        disabled={salvandoUsuario || zerandoHoras}
+                        onChange={(e) => setCargoUsuarioForm(e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="password"
+                        label={editandoUsuarioId ? "Nova Senha (opcional)" : "Senha Inicial (opcional)"}
+                        placeholder="Mínimo 6 caracteres"
+                        value={senhaUsuarioForm}
+                        disabled={salvandoUsuario || zerandoHoras}
+                        onChange={(e) => setSenhaUsuarioForm(e.target.value)}
+                      />
+                    </Grid>
 
-              <Grid item xs={12} md={7}>
-                <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
-                  <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
-                    Ajuste e Reset de Horas
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
-                    Zerar horas define o saldo em 00:00:00, atualiza o marco de contagem semanal e remove registros de Horarios com mais de 15 dias para liberar espaço no banco.
-                  </Typography>
-                  <Divider sx={{ mb: 2 }} />
-                  <Box component="form" onSubmit={handleAjustarHoras}>
-                    <Grid container spacing={2}>
-                      <Grid item xs={12}>
-                        <TextField
-                          select
-                          fullWidth
-                          size="small"
-                          label="Membro"
-                          value={usuarioSelecionadoId}
-                          disabled={bloqueadoHoras}
-                          onChange={(e) => setUsuarioSelecionadoId(e.target.value)}
-                        >
-                          {membros.map((m) => (
-                            <MenuItem key={m.Id} value={String(m.Id)}>
-                              {m.Nome} ({m.Cargo}) — Total atual: {m.horas || "00:00:00"}
-                            </MenuItem>
-                          ))}
-                        </TextField>
-                      </Grid>
-                      <Grid item xs={12} sm={5}>
-                        <TextField
-                          select
-                          fullWidth
-                          size="small"
-                          label="Operação"
-                          value={modoAjuste}
-                          disabled={bloqueadoHoras}
-                          onChange={(e) => setModoAjuste(e.target.value)}
-                        >
-                          <MenuItem value="somar">Somar ao total (+)</MenuItem>
-                          <MenuItem value="definir">Substituir total (=)</MenuItem>
-                        </TextField>
-                      </Grid>
-                      <Grid item xs={12} sm={4}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Tempo (HH:MM:SS)"
-                          placeholder="01:30:00"
-                          value={horasAjuste}
-                          disabled={bloqueadoHoras}
-                          onChange={(e) => setHorasAjuste(e.target.value)}
-                        />
-                      </Grid>
-                      <Grid item xs={12} sm={3}>
-                        <Button
-                          type="submit"
-                          fullWidth
-                          variant="contained"
-                          color="secondary"
-                          disabled={bloqueadoHoras}
-                          sx={{ minHeight: 40 }}
-                        >
-                          {salvandoHoras ? "Salvando..." : "Aplicar"}
-                        </Button>
-                      </Grid>
-                      <Grid item xs={12}>
-                        <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    <Grid item xs={12} sm={6} md={3}>
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            checked={isAdminForm}
+                            disabled={salvandoUsuario || zerandoHoras}
+                            onChange={(e) => setIsAdminForm(e.target.checked)}
+                          />
+                        }
+                        label="Administrador (isAdmin)"
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={4}>
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            checked={primeiroLoginForm}
+                            disabled={salvandoUsuario || zerandoHoras}
+                            onChange={(e) => setPrimeiroLoginForm(e.target.checked)}
+                          />
+                        }
+                        label="Exigir troca de senha no 1º acesso"
+                      />
+                    </Grid>
+                    <Grid item xs={12} md={5}>
+                      <Stack
+                        direction={{ xs: "column", sm: "row" }}
+                        spacing={1}
+                        justifyContent={{ xs: "stretch", md: "flex-end" }}
+                      >
+                        {editandoUsuarioId && (
                           <Button
                             type="button"
-                            size="small"
-                            variant="text"
-                            disabled={bloqueadoHoras}
-                            onClick={() => setHorasAjuste("00:30:00")}
-                          >
-                            +30 min
-                          </Button>
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="text"
-                            disabled={bloqueadoHoras}
-                            onClick={() => setHorasAjuste("01:00:00")}
-                          >
-                            +1h
-                          </Button>
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="text"
-                            disabled={bloqueadoHoras}
-                            onClick={() => setHorasAjuste("02:00:00")}
-                          >
-                            +2h
-                          </Button>
-                          <Button
-                            type="button"
-                            size="small"
-                            variant="text"
+                            variant="outlined"
                             color="inherit"
-                            disabled={bloqueadoHoras}
-                            onClick={() => setHorasAjuste("00:00:00")}
-                          >
-                            Limpar tempo
-                          </Button>
-                        </Stack>
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <Button
-                          type="button"
-                          fullWidth
-                          variant="outlined"
-                          color="error"
-                          disabled={bloqueadoHoras || !usuarioSelecionadoId}
-                          onClick={() => handleZerarHoras(true)}
-                        >
-                          {zerandoHoras ? "Zerando..." : "Zerar Horas do Membro"}
-                        </Button>
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <Button
-                          type="button"
-                          fullWidth
-                          variant="contained"
-                          color="error"
-                          disabled={bloqueadoHoras}
-                          onClick={() => handleZerarHoras(false)}
-                        >
-                          {zerandoHoras ? "Zerando..." : "Zerar Horas de Todos"}
-                        </Button>
-                      </Grid>
-                    </Grid>
-                  </Box>
-                </Paper>
-              </Grid>
-            </Grid>
-
-            <Grid container spacing={3} sx={{ mb: 3 }}>
-              <Grid item xs={12} md={6}>
-                <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
-                  <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
-                    Meta Semanal (0h a 4h)
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                    Ajuste a meta da semana para qualquer motivo (provas, eventos, recesso, feriado etc.). Padrão: 4h.
-                  </Typography>
-                  <Box component="form" onSubmit={handleConfigurarSemana}>
-                    <Grid container spacing={2}>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          type="date"
-                          label="Segunda-feira da Semana"
-                          InputLabelProps={{ shrink: true }}
-                          value={semanaInicio}
-                          disabled={salvandoSemana}
-                          onChange={(e) => setSemanaInicio(e.target.value)}
-                        />
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          select
-                          fullWidth
-                          size="small"
-                          label="Meta da Semana"
-                          value={metaHorasSemana}
-                          disabled={salvandoSemana}
-                          onChange={(e) => setMetaHorasSemana(e.target.value)}
-                        >
-                          <MenuItem value="0">0h (Meta zero)</MenuItem>
-                          <MenuItem value="1">1h</MenuItem>
-                          <MenuItem value="2">2h</MenuItem>
-                          <MenuItem value="3">3h</MenuItem>
-                          <MenuItem value="4">4h (Padrão)</MenuItem>
-                        </TextField>
-                      </Grid>
-                      <Grid item xs={12}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Motivo / Observação (opcional)"
-                          placeholder="Ex.: Semana de provas, Hackathon, Recesso..."
-                          value={motivoSemana}
-                          disabled={salvandoSemana}
-                          onChange={(e) => setMotivoSemana(e.target.value)}
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <Button
-                          type="submit"
-                          fullWidth
-                          variant="contained"
-                          color="primary"
-                          disabled={salvandoSemana}
-                        >
-                          {salvandoSemana ? "Salvando..." : "Salvar Meta da Semana"}
-                        </Button>
-                      </Grid>
-                    </Grid>
-                  </Box>
-
-                  {semanasConfiguradas.length > 0 && (
-                    <Box sx={{ mt: 2 }}>
-                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                        Semanas Configuradas
-                      </Typography>
-                      <TableContainer sx={{ overflowX: "auto" }}>
-                        <Table size="small">
-                          <TableHead>
-                            <TableRow>
-                              <TableCell><strong>Início</strong></TableCell>
-                              <TableCell><strong>Meta</strong></TableCell>
-                              <TableCell><strong>Motivo</strong></TableCell>
-                            </TableRow>
-                          </TableHead>
-                          <TableBody>
-                            {semanasConfiguradas.map((sem) => (
-                              <TableRow key={String(sem.semana_inicio)}>
-                                <TableCell>{formatarDataISO(sem.semana_inicio)}</TableCell>
-                                <TableCell>
-                                  <Chip label={`${sem.meta_horas}h`} size="small" color="primary" />
-                                </TableCell>
-                                <TableCell>{sem.motivo || "-"}</TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </TableContainer>
-                    </Box>
-                  )}
-                </Paper>
-              </Grid>
-
-              <Grid item xs={12} md={6}>
-                <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
-                  <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
-                    Períodos de Férias (Meta 0h)
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
-                    Cadastre férias coletivas (todos os membros) ou individuais (meta 0h durante o período).
-                  </Typography>
-                  <Box component="form" onSubmit={handleCadastrarFerias}>
-                    <Grid container spacing={2}>
-                      <Grid item xs={12}>
-                        <TextField
-                          select
-                          fullWidth
-                          size="small"
-                          label="Abrangência"
-                          value={usuarioFeriasId}
-                          disabled={salvandoFerias}
-                          onChange={(e) => setUsuarioFeriasId(e.target.value)}
-                        >
-                          <MenuItem value="">Férias Coletivas (Todos os membros)</MenuItem>
-                          {membros.map((m) => (
-                            <MenuItem key={m.Id} value={String(m.Id)}>
-                              Individual: {m.Nome} ({m.Cargo})
-                            </MenuItem>
-                          ))}
-                        </TextField>
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          type="date"
-                          label="Data Início"
-                          InputLabelProps={{ shrink: true }}
-                          value={dataInicioFerias}
-                          disabled={salvandoFerias}
-                          onChange={(e) => setDataInicioFerias(e.target.value)}
-                        />
-                      </Grid>
-                      <Grid item xs={12} sm={6}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          type="date"
-                          label="Data Fim"
-                          InputLabelProps={{ shrink: true }}
-                          value={dataFimFerias}
-                          disabled={salvandoFerias}
-                          onChange={(e) => setDataFimFerias(e.target.value)}
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <TextField
-                          fullWidth
-                          size="small"
-                          label="Descrição"
-                          placeholder="Ex.: Férias acadêmicas, Recesso de fim de ano..."
-                          value={descricaoFerias}
-                          disabled={salvandoFerias}
-                          onChange={(e) => setDescricaoFerias(e.target.value)}
-                        />
-                      </Grid>
-                      <Grid item xs={12}>
-                        <Button
-                          type="submit"
-                          fullWidth
-                          variant="contained"
-                          color="secondary"
-                          disabled={salvandoFerias}
-                        >
-                          {salvandoFerias ? "Cadastrando..." : "Cadastrar Período de Férias"}
-                        </Button>
-                      </Grid>
-                    </Grid>
-                  </Box>
-
-                  {periodosFerias.length > 0 && (
-                    <Box sx={{ mt: 2 }}>
-                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                        Períodos Cadastrados
-                      </Typography>
-                      <TableContainer sx={{ overflowX: "auto" }}>
-                        <Table size="small">
-                          <TableHead>
-                            <TableRow>
-                              <TableCell><strong>Membro</strong></TableCell>
-                              <TableCell><strong>Período</strong></TableCell>
-                              <TableCell><strong>Descrição</strong></TableCell>
-                              <TableCell align="right"><strong>Ação</strong></TableCell>
-                            </TableRow>
-                          </TableHead>
-                          <TableBody>
-                            {periodosFerias.map((pf) => (
-                              <TableRow key={pf.Id}>
-                                <TableCell>{pf.NomeUsuario || "Coletivo"}</TableCell>
-                                <TableCell>
-                                  {formatarDataISO(pf.data_inicio)} a {formatarDataISO(pf.data_fim)}
-                                </TableCell>
-                                <TableCell>{pf.descricao || "Férias"}</TableCell>
-                                <TableCell align="right">
-                                  <IconButton
-                                    size="small"
-                                    color="error"
-                                    disabled={removendoFeriasId === pf.Id}
-                                    onClick={() => handleRemoverFerias(pf.Id)}
-                                  >
-                                    <DeleteOutlineIcon fontSize="small" />
-                                  </IconButton>
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </TableContainer>
-                    </Box>
-                  )}
-                </Paper>
-              </Grid>
-            </Grid>
-
-            <Paper elevation={2} sx={{ p: { xs: 2, md: 3 } }}>
-              <Box
-                sx={{
-                  display: "flex",
-                  flexDirection: { xs: "column", md: "row" },
-                  justifyContent: "space-between",
-                  alignItems: { xs: "stretch", md: "center" },
-                  gap: 2,
-                  mb: 2,
-                }}
-              >
-                <Typography variant="h6" fontWeight={600}>
-                  Registros de Ponto de Hoje (Brasília)
-                </Typography>
-                <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }}>
-                  <ToggleButtonGroup
-                    size="small"
-                    exclusive
-                    value={filtroStatusPonto}
-                    onChange={(_, novoValor) => {
-                      if (novoValor) setFiltroStatusPonto(novoValor);
-                    }}
-                    fullWidth
-                  >
-                    <ToggleButton value="todos">Todos</ToggleButton>
-                    <ToggleButton value="abertos">Abertos</ToggleButton>
-                    <ToggleButton value="encerrados">Encerrados</ToggleButton>
-                  </ToggleButtonGroup>
-                  <TextField
-                    size="small"
-                    placeholder="Filtrar membro ou cargo..."
-                    value={buscaPonto}
-                    onChange={(e) => setBuscaPonto(e.target.value)}
-                    sx={{ minWidth: { xs: "100%", sm: 220 } }}
-                  />
-                </Stack>
-              </Box>
-
-              {/* Cards no mobile */}
-              <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
-                {registrosFiltrados.length === 0 ? (
-                  <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
-                    <Typography variant="body2" color="text.secondary">
-                      Nenhum registro encontrado com o filtro atual.
-                    </Typography>
-                  </Paper>
-                ) : (
-                  registrosFiltrados.map((reg) => {
-                    const aberto = !reg.Saida;
-                    const encerradoAuto = Number(reg.aviso_ponto_aberto_enviado) === 1;
-
-                    return (
-                      <Paper key={reg.HorarioId} variant="outlined" sx={{ p: 2 }}>
-                        <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
-                          <Box>
-                            <Typography variant="subtitle2" fontWeight={700}>
-                              {reg.Nome}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" display="block">
-                              {reg.Cargo}
-                            </Typography>
-                          </Box>
-                          {aberto ? (
-                            <Chip label="Na sede" color="warning" size="small" />
-                          ) : encerradoAuto ? (
-                            <Chip label="Fechado auto (19h)" color="error" size="small" />
-                          ) : (
-                            <Chip label="Encerrado" color="success" size="small" />
-                          )}
-                        </Box>
-                        <Typography variant="body2" sx={{ mt: 1 }}>
-                          <strong>Entrada:</strong> {formatarDataHoraBrasilia(reg.Entrada)}
-                        </Typography>
-                        <Typography variant="body2">
-                          <strong>Saída:</strong> {aberto ? "Em aberto" : formatarDataHoraBrasilia(reg.Saida)}
-                        </Typography>
-                        <Typography variant="body2">
-                          <strong>Total Ranking:</strong> {reg.horas_totais || "00:00:00"}
-                        </Typography>
-                        {aberto && (
-                          <Button
-                            size="small"
-                            variant="contained"
-                            color="secondary"
+                            disabled={salvandoUsuario || zerandoHoras}
+                            onClick={limparFormularioUsuario}
                             fullWidth
-                            sx={{ mt: 1.5 }}
-                            disabled={fechandoUsuarioId === String(reg.IdUsuario) || zerandoHoras}
-                            onClick={() => handleFecharPonto(reg.IdUsuario, contabilizarAoFechar, reg.Nome)}
                           >
-                            {fechandoUsuarioId === String(reg.IdUsuario) ? "Fechando..." : "Fechar Ponto"}
+                            Cancelar Edição
                           </Button>
                         )}
-                      </Paper>
-                    );
-                  })
-                )}
-              </Stack>
+                        <Button
+                          type="submit"
+                          variant="contained"
+                          color="primary"
+                          disabled={salvandoUsuario || zerandoHoras}
+                          fullWidth
+                        >
+                          {salvandoUsuario
+                            ? "Salvando..."
+                            : editandoUsuarioId
+                            ? "Salvar Alterações"
+                            : "Adicionar Usuário"}
+                        </Button>
+                      </Stack>
+                    </Grid>
+                  </Grid>
+                </Box>
 
-              {/* Tabela no desktop */}
-              <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
-                <Table size="small">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell><strong>Membro</strong></TableCell>
-                      <TableCell><strong>Cargo</strong></TableCell>
-                      <TableCell><strong>Entrada</strong></TableCell>
-                      <TableCell><strong>Saída</strong></TableCell>
-                      <TableCell><strong>Status</strong></TableCell>
-                      <TableCell><strong>Total Ranking</strong></TableCell>
-                      <TableCell align="right"><strong>Ação</strong></TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {registrosFiltrados.length === 0 ? (
+                <Divider sx={{ my: 3 }} />
+
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: { xs: "column", sm: "row" },
+                    justifyContent: "space-between",
+                    alignItems: { xs: "stretch", sm: "center" },
+                    gap: 1.5,
+                    mb: 2,
+                  }}
+                >
+                  <Typography variant="subtitle1" fontWeight={600}>
+                    Usuários do Sistema ({usuariosFiltrados.length}/{usuariosLista.length})
+                  </Typography>
+                  <TextField
+                    size="small"
+                    placeholder="Buscar nome, e-mail ou cargo..."
+                    value={buscaUsuario}
+                    onChange={(e) => setBuscaUsuario(e.target.value)}
+                    sx={{ minWidth: { xs: "100%", sm: 280 } }}
+                    InputProps={{
+                      startAdornment: (
+                        <InputAdornment position="start">
+                          <SearchIcon fontSize="small" />
+                        </InputAdornment>
+                      ),
+                      endAdornment: buscaUsuario ? (
+                        <InputAdornment position="end">
+                          <IconButton size="small" onClick={() => setBuscaUsuario("")} aria-label="Limpar busca">
+                            <ClearIcon fontSize="small" />
+                          </IconButton>
+                        </InputAdornment>
+                      ) : null,
+                    }}
+                  />
+                </Box>
+
+                {/* Lista em cards no mobile */}
+                <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                  {usuariosFiltrados.length === 0 ? (
+                    <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
+                      <Typography variant="body2" color="text.secondary">
+                        Nenhum usuário encontrado.
+                      </Typography>
+                    </Paper>
+                  ) : (
+                    usuariosFiltrados.map((usr) => {
+                      const ehAdmin = Number(usr.isAdmin) === 1;
+                      return (
+                        <Paper key={usr.Id} variant="outlined" sx={{ p: 2 }}>
+                          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
+                            <Box>
+                              <Typography variant="subtitle2" fontWeight={700}>
+                                #{usr.Id} · {usr.Nome}
+                              </Typography>
+                              <Typography variant="body2" color="text.secondary" sx={{ wordBreak: "break-word" }}>
+                                {usr.Email}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                {usr.Cargo} · Total: <strong>{usr.horas || "00:00:00"}</strong>
+                              </Typography>
+                            </Box>
+                            <Chip
+                              label={ehAdmin ? "Admin" : "Membro"}
+                              color={ehAdmin ? "secondary" : "default"}
+                              size="small"
+                            />
+                          </Box>
+                          <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="primary"
+                              startIcon={<EditOutlinedIcon fontSize="small" />}
+                              disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
+                              onClick={() => iniciarEdicaoUsuario(usr)}
+                              fullWidth
+                            >
+                              Editar
+                            </Button>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="error"
+                              startIcon={<DeleteOutlineIcon fontSize="small" />}
+                              disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
+                              onClick={() => handleExcluirUsuario(usr)}
+                              fullWidth
+                            >
+                              Excluir
+                            </Button>
+                          </Stack>
+                        </Paper>
+                      );
+                    })
+                  )}
+                </Stack>
+
+                {/* Tabela no desktop */}
+                <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
+                  <Table size="small">
+                    <TableHead>
                       <TableRow>
-                        <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
-                          Nenhum registro encontrado com o filtro atual.
-                        </TableCell>
+                        <TableCell><strong>ID</strong></TableCell>
+                        <TableCell><strong>Nome</strong></TableCell>
+                        <TableCell><strong>E-mail</strong></TableCell>
+                        <TableCell><strong>Cargo</strong></TableCell>
+                        <TableCell><strong>Horas</strong></TableCell>
+                        <TableCell><strong>Perfil</strong></TableCell>
+                        <TableCell align="right"><strong>Ações</strong></TableCell>
                       </TableRow>
-                    ) : (
-                      registrosFiltrados.map((reg) => {
-                        const aberto = !reg.Saida;
-                        const encerradoAuto = Number(reg.aviso_ponto_aberto_enviado) === 1;
-
-                        return (
-                          <TableRow key={reg.HorarioId}>
-                            <TableCell>{reg.Nome}</TableCell>
-                            <TableCell>{reg.Cargo}</TableCell>
-                            <TableCell>{formatarDataHoraBrasilia(reg.Entrada)}</TableCell>
-                            <TableCell>{aberto ? "Em aberto" : formatarDataHoraBrasilia(reg.Saida)}</TableCell>
-                            <TableCell>
-                              {aberto ? (
-                                <Chip label="Na sede" color="warning" size="small" />
-                              ) : encerradoAuto ? (
-                                <Chip label="Fechado auto (19h)" color="error" size="small" />
-                              ) : (
-                                <Chip label="Encerrado" color="success" size="small" />
-                              )}
-                            </TableCell>
-                            <TableCell>{reg.horas_totais || "00:00:00"}</TableCell>
-                            <TableCell align="right">
-                              {aberto ? (
-                                <Button
+                    </TableHead>
+                    <TableBody>
+                      {usuariosFiltrados.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
+                            Nenhum usuário encontrado.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        usuariosFiltrados.map((usr) => {
+                          const ehAdmin = Number(usr.isAdmin) === 1;
+                          return (
+                            <TableRow key={usr.Id}>
+                              <TableCell>{usr.Id}</TableCell>
+                              <TableCell>{usr.Nome}</TableCell>
+                              <TableCell>{usr.Email}</TableCell>
+                              <TableCell>{usr.Cargo}</TableCell>
+                              <TableCell>{usr.horas || "00:00:00"}</TableCell>
+                              <TableCell>
+                                <Chip
+                                  label={ehAdmin ? "Admin" : "Membro"}
+                                  color={ehAdmin ? "secondary" : "default"}
                                   size="small"
-                                  variant="contained"
-                                  color="secondary"
-                                  disabled={fechandoUsuarioId === String(reg.IdUsuario) || zerandoHoras}
-                                  onClick={() => handleFecharPonto(reg.IdUsuario, contabilizarAoFechar, reg.Nome)}
+                                />
+                              </TableCell>
+                              <TableCell align="right">
+                                <IconButton
+                                  size="small"
+                                  color="primary"
+                                  disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
+                                  onClick={() => iniciarEdicaoUsuario(usr)}
+                                  title="Editar usuário"
                                 >
-                                  {fechandoUsuarioId === String(reg.IdUsuario) ? "Fechando..." : "Fechar Ponto"}
-                                </Button>
-                              ) : (
-                                "-"
-                              )}
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })
+                                  <EditOutlinedIcon fontSize="small" />
+                                </IconButton>
+                                <IconButton
+                                  size="small"
+                                  color="error"
+                                  disabled={salvandoUsuario || excluindoUsuarioId === usr.Id || zerandoHoras}
+                                  onClick={() => handleExcluirUsuario(usr)}
+                                  title="Excluir usuário"
+                                >
+                                  <DeleteOutlineIcon fontSize="small" />
+                                </IconButton>
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Paper>
+
+              <Grid container spacing={3} sx={{ mb: 3 }}>
+                <Grid item xs={12} md={5}>
+                  <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
+                    <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
+                      Resumo de Hoje
+                    </Typography>
+                    <Divider sx={{ mb: 2 }} />
+                    <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
+                      <Chip label={`Registros hoje: ${registrosDia.length}`} color="primary" variant="outlined" />
+                      <Chip
+                        label={`Pontos abertos: ${pontosAbertos.length}`}
+                        color={pontosAbertos.length > 0 ? "warning" : "success"}
+                      />
+                    </Stack>
+                    <FormControlLabel
+                      control={
+                        <Checkbox
+                          checked={contabilizarAoFechar}
+                          disabled={zerandoHoras}
+                          onChange={(e) => setContabilizarAoFechar(e.target.checked)}
+                        />
+                      }
+                      label="Contabilizar horas até agora ao encerrar ponto manualmente"
+                    />
+                    <Typography variant="caption" color="text.secondary" display="block">
+                      Desmarcado: encerra o ponto sem somar horas no ranking (recomendado para pontos esquecidos).
+                    </Typography>
+                  </Paper>
+                </Grid>
+
+                <Grid item xs={12} md={7}>
+                  <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
+                    <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
+                      Ajuste e Reset de Horas
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
+                      Zerar horas define o saldo em 00:00:00, atualiza o marco de contagem semanal e remove registros de Horarios com mais de 15 dias para liberar espaço no banco.
+                    </Typography>
+                    <Divider sx={{ mb: 2 }} />
+                    <Box component="form" onSubmit={handleAjustarHoras}>
+                      <Grid container spacing={2}>
+                        <Grid item xs={12}>
+                          <TextField
+                            select
+                            fullWidth
+                            size="small"
+                            label="Membro"
+                            value={usuarioSelecionadoId}
+                            disabled={bloqueadoHoras}
+                            onChange={(e) => setUsuarioSelecionadoId(e.target.value)}
+                          >
+                            {membros.map((m) => (
+                              <MenuItem key={m.Id} value={String(m.Id)}>
+                                {m.Nome} ({m.Cargo}) — Total atual: {m.horas || "00:00:00"}
+                              </MenuItem>
+                            ))}
+                          </TextField>
+                        </Grid>
+                        <Grid item xs={12} sm={5}>
+                          <TextField
+                            select
+                            fullWidth
+                            size="small"
+                            label="Operação"
+                            value={modoAjuste}
+                            disabled={bloqueadoHoras}
+                            onChange={(e) => setModoAjuste(e.target.value)}
+                          >
+                            <MenuItem value="somar">Somar ao total (+)</MenuItem>
+                            <MenuItem value="definir">Substituir total (=)</MenuItem>
+                          </TextField>
+                        </Grid>
+                        <Grid item xs={12} sm={4}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            label="Tempo (HH:MM:SS)"
+                            placeholder="01:30:00"
+                            value={horasAjuste}
+                            disabled={bloqueadoHoras}
+                            onChange={(e) => setHorasAjuste(e.target.value)}
+                          />
+                        </Grid>
+                        <Grid item xs={12} sm={3}>
+                          <Button
+                            type="submit"
+                            fullWidth
+                            variant="contained"
+                            color="secondary"
+                            disabled={bloqueadoHoras}
+                            sx={{ minHeight: 40 }}
+                          >
+                            {salvandoHoras ? "Salvando..." : "Aplicar"}
+                          </Button>
+                        </Grid>
+                        <Grid item xs={12}>
+                          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="text"
+                              disabled={bloqueadoHoras}
+                              onClick={() => setHorasAjuste("00:30:00")}
+                            >
+                              +30 min
+                            </Button>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="text"
+                              disabled={bloqueadoHoras}
+                              onClick={() => setHorasAjuste("01:00:00")}
+                            >
+                              +1h
+                            </Button>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="text"
+                              disabled={bloqueadoHoras}
+                              onClick={() => setHorasAjuste("02:00:00")}
+                            >
+                              +2h
+                            </Button>
+                            <Button
+                              type="button"
+                              size="small"
+                              variant="text"
+                              color="inherit"
+                              disabled={bloqueadoHoras}
+                              onClick={() => setHorasAjuste("00:00:00")}
+                            >
+                              Limpar tempo
+                            </Button>
+                          </Stack>
+                        </Grid>
+                        <Grid item xs={12} sm={6}>
+                          <Button
+                            type="button"
+                            fullWidth
+                            variant="outlined"
+                            color="error"
+                            disabled={bloqueadoHoras || !usuarioSelecionadoId}
+                            onClick={() => handleZerarHoras(true)}
+                          >
+                            {zerandoHoras ? "Zerando..." : "Zerar Horas do Membro"}
+                          </Button>
+                        </Grid>
+                        <Grid item xs={12} sm={6}>
+                          <Button
+                            type="button"
+                            fullWidth
+                            variant="contained"
+                            color="error"
+                            disabled={bloqueadoHoras}
+                            onClick={() => handleZerarHoras(false)}
+                          >
+                            {zerandoHoras ? "Zerando..." : "Zerar Horas de Todos"}
+                          </Button>
+                        </Grid>
+                      </Grid>
+                    </Box>
+                  </Paper>
+                </Grid>
+              </Grid>
+
+              <Grid container spacing={3} sx={{ mb: 3 }}>
+                <Grid item xs={12} md={6}>
+                  <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
+                    <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
+                      Meta Semanal (0h a 4h)
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                      Ajuste a meta da semana para qualquer motivo (provas, eventos, recesso, feriado etc.). Padrão: 4h.
+                    </Typography>
+                    <Box component="form" onSubmit={handleConfigurarSemana}>
+                      <Grid container spacing={2}>
+                        <Grid item xs={12} sm={6}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            type="date"
+                            label="Segunda-feira da Semana"
+                            InputLabelProps={{ shrink: true }}
+                            value={semanaInicio}
+                            disabled={salvandoSemana}
+                            onChange={(e) => setSemanaInicio(e.target.value)}
+                          />
+                        </Grid>
+                        <Grid item xs={12} sm={6}>
+                          <TextField
+                            select
+                            fullWidth
+                            size="small"
+                            label="Meta da Semana"
+                            value={metaHorasSemana}
+                            disabled={salvandoSemana}
+                            onChange={(e) => setMetaHorasSemana(e.target.value)}
+                          >
+                            <MenuItem value="0">0h (Meta zero)</MenuItem>
+                            <MenuItem value="1">1h</MenuItem>
+                            <MenuItem value="2">2h</MenuItem>
+                            <MenuItem value="3">3h</MenuItem>
+                            <MenuItem value="4">4h (Padrão)</MenuItem>
+                          </TextField>
+                        </Grid>
+                        <Grid item xs={12}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            label="Motivo / Observação (opcional)"
+                            placeholder="Ex.: Semana de provas, Hackathon, Recesso..."
+                            value={motivoSemana}
+                            disabled={salvandoSemana}
+                            onChange={(e) => setMotivoSemana(e.target.value)}
+                          />
+                        </Grid>
+                        <Grid item xs={12}>
+                          <Button
+                            type="submit"
+                            fullWidth
+                            variant="contained"
+                            color="primary"
+                            disabled={salvandoSemana}
+                          >
+                            {salvandoSemana ? "Salvando..." : "Salvar Meta da Semana"}
+                          </Button>
+                        </Grid>
+                      </Grid>
+                    </Box>
+
+                    {semanasConfiguradas.length > 0 && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                          Semanas Configuradas
+                        </Typography>
+                        <TableContainer sx={{ overflowX: "auto" }}>
+                          <Table size="small">
+                            <TableHead>
+                              <TableRow>
+                                <TableCell><strong>Início</strong></TableCell>
+                                <TableCell><strong>Meta</strong></TableCell>
+                                <TableCell><strong>Motivo</strong></TableCell>
+                              </TableRow>
+                            </TableHead>
+                            <TableBody>
+                              {semanasConfiguradas.map((sem) => (
+                                <TableRow key={String(sem.semana_inicio)}>
+                                  <TableCell>{formatarDataISO(sem.semana_inicio)}</TableCell>
+                                  <TableCell>
+                                    <Chip label={`${sem.meta_horas}h`} size="small" color="primary" />
+                                  </TableCell>
+                                  <TableCell>{sem.motivo || "-"}</TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </TableContainer>
+                      </Box>
                     )}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            </Paper>
-          </>
-        )}
-      </Container>
+                  </Paper>
+                </Grid>
+
+                <Grid item xs={12} md={6}>
+                  <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
+                    <Typography variant="h6" fontWeight={600} sx={{ mb: 1 }}>
+                      Períodos de Férias (Meta 0h)
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                      Cadastre férias coletivas (todos os membros) ou individuais (meta 0h durante o período).
+                    </Typography>
+                    <Box component="form" onSubmit={handleCadastrarFerias}>
+                      <Grid container spacing={2}>
+                        <Grid item xs={12}>
+                          <TextField
+                            select
+                            fullWidth
+                            size="small"
+                            label="Abrangência"
+                            value={usuarioFeriasId}
+                            disabled={salvandoFerias}
+                            onChange={(e) => setUsuarioFeriasId(e.target.value)}
+                          >
+                            <MenuItem value="">Férias Coletivas (Todos os membros)</MenuItem>
+                            {membros.map((m) => (
+                              <MenuItem key={m.Id} value={String(m.Id)}>
+                                Individual: {m.Nome} ({m.Cargo})
+                              </MenuItem>
+                            ))}
+                          </TextField>
+                        </Grid>
+                        <Grid item xs={12} sm={6}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            type="date"
+                            label="Data Início"
+                            InputLabelProps={{ shrink: true }}
+                            value={dataInicioFerias}
+                            disabled={salvandoFerias}
+                            onChange={(e) => setDataInicioFerias(e.target.value)}
+                          />
+                        </Grid>
+                        <Grid item xs={12} sm={6}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            type="date"
+                            label="Data Fim"
+                            InputLabelProps={{ shrink: true }}
+                            value={dataFimFerias}
+                            disabled={salvandoFerias}
+                            onChange={(e) => setDataFimFerias(e.target.value)}
+                          />
+                        </Grid>
+                        <Grid item xs={12}>
+                          <TextField
+                            fullWidth
+                            size="small"
+                            label="Descrição"
+                            placeholder="Ex.: Férias acadêmicas, Recesso de fim de ano..."
+                            value={descricaoFerias}
+                            disabled={salvandoFerias}
+                            onChange={(e) => setDescricaoFerias(e.target.value)}
+                          />
+                        </Grid>
+                        <Grid item xs={12}>
+                          <Button
+                            type="submit"
+                            fullWidth
+                            variant="contained"
+                            color="secondary"
+                            disabled={salvandoFerias}
+                          >
+                            {salvandoFerias ? "Cadastrando..." : "Cadastrar Período de Férias"}
+                          </Button>
+                        </Grid>
+                      </Grid>
+                    </Box>
+
+                    {periodosFerias.length > 0 && (
+                      <Box sx={{ mt: 2 }}>
+                        <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                          Períodos Cadastrados
+                        </Typography>
+                        <TableContainer sx={{ overflowX: "auto" }}>
+                          <Table size="small">
+                            <TableHead>
+                              <TableRow>
+                                <TableCell><strong>Membro</strong></TableCell>
+                                <TableCell><strong>Período</strong></TableCell>
+                                <TableCell><strong>Descrição</strong></TableCell>
+                                <TableCell align="right"><strong>Ação</strong></TableCell>
+                              </TableRow>
+                            </TableHead>
+                            <TableBody>
+                              {periodosFerias.map((pf) => (
+                                <TableRow key={pf.Id}>
+                                  <TableCell>{pf.NomeUsuario || "Coletivo"}</TableCell>
+                                  <TableCell>
+                                    {formatarDataISO(pf.data_inicio)} a {formatarDataISO(pf.data_fim)}
+                                  </TableCell>
+                                  <TableCell>{pf.descricao || "Férias"}</TableCell>
+                                  <TableCell align="right">
+                                    <IconButton
+                                      size="small"
+                                      color="error"
+                                      disabled={removendoFeriasId === pf.Id}
+                                      onClick={() => handleRemoverFerias(pf.Id)}
+                                    >
+                                      <DeleteOutlineIcon fontSize="small" />
+                                    </IconButton>
+                                  </TableCell>
+                                </TableRow>
+                              ))}
+                            </TableBody>
+                          </Table>
+                        </TableContainer>
+                      </Box>
+                    )}
+                  </Paper>
+                </Grid>
+              </Grid>
+
+              <Paper elevation={2} sx={{ p: { xs: 2, md: 3 } }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: { xs: "column", md: "row" },
+                    justifyContent: "space-between",
+                    alignItems: { xs: "stretch", md: "center" },
+                    gap: 2,
+                    mb: 2,
+                  }}
+                >
+                  <Typography variant="h6" fontWeight={600}>
+                    Registros de Ponto de Hoje (Brasília)
+                  </Typography>
+                  <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5} alignItems={{ xs: "stretch", sm: "center" }}>
+                    <ToggleButtonGroup
+                      size="small"
+                      exclusive
+                      value={filtroStatusPonto}
+                      onChange={(_, novoValor) => {
+                        if (novoValor) setFiltroStatusPonto(novoValor);
+                      }}
+                      fullWidth
+                    >
+                      <ToggleButton value="todos">Todos</ToggleButton>
+                      <ToggleButton value="abertos">Abertos</ToggleButton>
+                      <ToggleButton value="encerrados">Encerrados</ToggleButton>
+                    </ToggleButtonGroup>
+                    <TextField
+                      size="small"
+                      placeholder="Filtrar membro ou cargo..."
+                      value={buscaPonto}
+                      onChange={(e) => setBuscaPonto(e.target.value)}
+                      sx={{ minWidth: { xs: "100%", sm: 220 } }}
+                    />
+                  </Stack>
+                </Box>
+
+                {/* Cards no mobile */}
+                <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                  {registrosFiltrados.length === 0 ? (
+                    <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
+                      <Typography variant="body2" color="text.secondary">
+                        Nenhum registro encontrado com o filtro atual.
+                      </Typography>
+                    </Paper>
+                  ) : (
+                    registrosFiltrados.map((reg) => {
+                      const aberto = !reg.Saida;
+                      const encerradoAuto = Number(reg.aviso_ponto_aberto_enviado) === 1;
+
+                      return (
+                        <Paper key={reg.HorarioId} variant="outlined" sx={{ p: 2 }}>
+                          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
+                            <Box>
+                              <Typography variant="subtitle2" fontWeight={700}>
+                                {reg.Nome}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                {reg.Cargo}
+                              </Typography>
+                            </Box>
+                            {aberto ? (
+                              <Chip label="Na sede" color="warning" size="small" />
+                            ) : encerradoAuto ? (
+                              <Chip label="Fechado auto (19h)" color="error" size="small" />
+                            ) : (
+                              <Chip label="Encerrado" color="success" size="small" />
+                            )}
+                          </Box>
+                          <Typography variant="body2" sx={{ mt: 1 }}>
+                            <strong>Entrada:</strong> {formatarDataHoraBrasilia(reg.Entrada)}
+                          </Typography>
+                          <Typography variant="body2">
+                            <strong>Saída:</strong> {aberto ? "Em aberto" : formatarDataHoraBrasilia(reg.Saida)}
+                          </Typography>
+                          <Typography variant="body2">
+                            <strong>Total Ranking:</strong> {reg.horas_totais || "00:00:00"}
+                          </Typography>
+                          {aberto && (
+                            <Button
+                              size="small"
+                              variant="contained"
+                              color="secondary"
+                              fullWidth
+                              sx={{ mt: 1.5 }}
+                              disabled={fechandoUsuarioId === String(reg.IdUsuario) || zerandoHoras}
+                              onClick={() => handleFecharPonto(reg.IdUsuario, contabilizarAoFechar, reg.Nome)}
+                            >
+                              {fechandoUsuarioId === String(reg.IdUsuario) ? "Fechando..." : "Fechar Ponto"}
+                            </Button>
+                          )}
+                        </Paper>
+                      );
+                    })
+                  )}
+                </Stack>
+
+                {/* Tabela no desktop */}
+                <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell><strong>Membro</strong></TableCell>
+                        <TableCell><strong>Cargo</strong></TableCell>
+                        <TableCell><strong>Entrada</strong></TableCell>
+                        <TableCell><strong>Saída</strong></TableCell>
+                        <TableCell><strong>Status</strong></TableCell>
+                        <TableCell><strong>Total Ranking</strong></TableCell>
+                        <TableCell align="right"><strong>Ação</strong></TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {registrosFiltrados.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
+                            Nenhum registro encontrado com o filtro atual.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        registrosFiltrados.map((reg) => {
+                          const aberto = !reg.Saida;
+                          const encerradoAuto = Number(reg.aviso_ponto_aberto_enviado) === 1;
+
+                          return (
+                            <TableRow key={reg.HorarioId}>
+                              <TableCell>{reg.Nome}</TableCell>
+                              <TableCell>{reg.Cargo}</TableCell>
+                              <TableCell>{formatarDataHoraBrasilia(reg.Entrada)}</TableCell>
+                              <TableCell>{aberto ? "Em aberto" : formatarDataHoraBrasilia(reg.Saida)}</TableCell>
+                              <TableCell>
+                                {aberto ? (
+                                  <Chip label="Na sede" color="warning" size="small" />
+                                ) : encerradoAuto ? (
+                                  <Chip label="Fechado auto (19h)" color="error" size="small" />
+                                ) : (
+                                  <Chip label="Encerrado" color="success" size="small" />
+                                )}
+                              </TableCell>
+                              <TableCell>{reg.horas_totais || "00:00:00"}</TableCell>
+                              <TableCell align="right">
+                                {aberto ? (
+                                  <Button
+                                    size="small"
+                                    variant="contained"
+                                    color="secondary"
+                                    disabled={fechandoUsuarioId === String(reg.IdUsuario) || zerandoHoras}
+                                    onClick={() => handleFecharPonto(reg.IdUsuario, contabilizarAoFechar, reg.Nome)}
+                                  >
+                                    {fechandoUsuarioId === String(reg.IdUsuario) ? "Fechando..." : "Fechar Ponto"}
+                                  </Button>
+                                ) : (
+                                  "-"
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Paper>
+            </>
+          )}
+        </Box>
+      </Box>
     </ThemeProvider>
   );
 }
