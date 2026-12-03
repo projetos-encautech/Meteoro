@@ -147,7 +147,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   const [minimoPontoMinutos, setMinimoPontoMinutos] = useState(TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
   const [carregando, setCarregando] = useState(true);
   const [processandoAcao, setProcessandoAcao] = useState(false);
-  const [etapaAcao, setEtapaAcao] = useState(""); // "" | "gps" | "api"
+  const [etapaAcao, setEtapaAcao] = useState("");
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
   const [dialogMinimo, setDialogMinimo] = useState({
     open: false,
@@ -299,7 +299,11 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
 
   async function handleAbrirPonto() {
     const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
-    if (!idAlvo || pontoAberto || processandoAcao) return;
+    if (!idAlvo) {
+      mostrarAlerta("warning", "Sessão não identificada. Faça login para abrir o ponto.");
+      return;
+    }
+    if (pontoAberto || processandoAcao) return;
 
     fecharAlerta();
     setProcessandoAcao(true);
