@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 
 function parseHorasParaMs(horas) {
   if (!horas || typeof horas !== 'string') return 0;
@@ -45,21 +45,19 @@ function Relogio({ horas, Entrada }) {
   const milisTotais = useMemo(() => parseHorasParaMs(horas), [horas]);
   const entradaMs = useMemo(() => parseEntradaParaMs(Entrada), [Entrada]);
 
-  const calcularDiff = useCallback(() => {
-    const decorridoSessao = Math.max(0, Date.now() - entradaMs);
-    return decorridoSessao + milisTotais;
-  }, [entradaMs, milisTotais]);
-
-  const [diff, setDiff] = useState(calcularDiff);
+  const [diff, setDiff] = useState(() => Math.max(0, Date.now() - entradaMs) + milisTotais);
 
   useEffect(() => {
-    setDiff(calcularDiff());
-    const timerID = setInterval(() => {
-      setDiff(calcularDiff());
-    }, 1000);
+    const atualizarTempo = () => {
+      const decorridoSessao = Math.max(0, Date.now() - entradaMs);
+      setDiff(decorridoSessao + milisTotais);
+    };
+
+    atualizarTempo();
+    const timerID = setInterval(atualizarTempo, 1000);
 
     return () => clearInterval(timerID);
-  }, [calcularDiff]);
+  }, [entradaMs, milisTotais]);
 
   const horaFormatada = formatarDuracao(diff);
 

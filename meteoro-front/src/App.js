@@ -10,6 +10,44 @@ import {
   EVENTO_SESSAO_ATUALIZADA,
 } from './components/FormLogin';
 
+class ErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error) {
+    return {
+      hasError: true,
+      errorMessage: error?.message || String(error),
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div style={{ padding: 24, fontFamily: 'sans-serif' }}>
+          <h3>Erro ao carregar a tela</h3>
+          <p style={{ color: '#b00020', wordBreak: 'break-word' }}>
+            {this.state.errorMessage}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              sessionStorage.clear();
+              window.location.href = '/';
+            }}
+            style={{ padding: '10px 16px', marginTop: 12 }}
+          >
+            Limpar sessão e voltar ao login
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function useSessaoAtiva() {
   const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
 
@@ -60,35 +98,37 @@ function RotaLoginInicial() {
 
 function App() {
   return (
-    <Routes>
-      <Route path="/" element={<RotaLoginInicial />} />
-      <Route path="/login" element={<Navigate to="/" replace />} />
-      <Route
-        path="/presenca"
-        element={
-          <RotaProtegida>
-            <Presenca />
-          </RotaProtegida>
-        }
-      />
-      <Route
-        path="/membro"
-        element={
-          <RotaProtegida>
-            <Usuario />
-          </RotaProtegida>
-        }
-      />
-      <Route
-        path="/admin"
-        element={
-          <RotaProtegida>
-            <Admin />
-          </RotaProtegida>
-        }
-      />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+    <ErrorBoundary>
+      <Routes>
+        <Route path="/" element={<RotaLoginInicial />} />
+        <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route
+          path="/presenca"
+          element={
+            <RotaProtegida>
+              <Presenca />
+            </RotaProtegida>
+          }
+        />
+        <Route
+          path="/membro"
+          element={
+            <RotaProtegida>
+              <Usuario />
+            </RotaProtegida>
+          }
+        />
+        <Route
+          path="/admin"
+          element={
+            <RotaProtegida>
+              <Admin />
+            </RotaProtegida>
+          }
+        />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </ErrorBoundary>
   );
 }
 

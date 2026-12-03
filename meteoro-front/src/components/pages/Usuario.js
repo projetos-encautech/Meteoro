@@ -46,6 +46,7 @@ function User() {
 
   useEffect(() => {
     const syncSessao = () => {
+      if (desmontadoRef.current) return;
       const idAtual = obterUsuarioAtivoSessao();
       setUsuarioId(idAtual);
       if (!idAtual) {
@@ -54,7 +55,11 @@ function User() {
       }
     };
     window.addEventListener(EVENTO_SESSAO_ATUALIZADA, syncSessao);
-    return () => window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, syncSessao);
+    window.addEventListener("storage", syncSessao);
+    return () => {
+      window.removeEventListener(EVENTO_SESSAO_ATUALIZADA, syncSessao);
+      window.removeEventListener("storage", syncSessao);
+    };
   }, [navigate]);
 
   useEffect(() => {
