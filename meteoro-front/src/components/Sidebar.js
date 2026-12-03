@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   CDBSidebar,
   CDBSidebarHeader,
@@ -37,10 +37,54 @@ const Sidebar = () => {
     };
   }, [atualizarSessao]);
 
-  function handleSair() {
+  const handleSair = useCallback(() => {
     salvarUsuarioAtivoSessao(null);
     navigate('/', { replace: true });
-  }
+  }, [navigate]);
+
+  const itensMenuDesktop = useMemo(() => {
+    const itens = [
+      {
+        key: 'ponto',
+        to: '/',
+        icon: 'th-large',
+        label: 'Ponto Eletrônico',
+        active: pathname === '/',
+      },
+    ];
+
+    if (usuarioId) {
+      itens.push({
+        key: 'membro',
+        to: '/membro',
+        icon: 'user',
+        label: 'Área do Membro',
+        active: pathname === '/membro',
+      });
+    }
+
+    if (isAdmin) {
+      itens.push({
+        key: 'admin',
+        to: '/admin',
+        icon: 'user-shield',
+        label: 'Administração',
+        active: pathname === '/admin',
+      });
+    }
+
+    if (usuarioId) {
+      itens.push({
+        key: 'sair',
+        icon: 'sign-out-alt',
+        label: 'Sair',
+        active: false,
+        onClick: handleSair,
+      });
+    }
+
+    return itens;
+  }, [pathname, usuarioId, isAdmin, handleSair]);
 
   return (
     <>
@@ -61,7 +105,7 @@ const Sidebar = () => {
             <span>Ponto</span>
           </Link>
 
-          {usuarioId && (
+          {usuarioId ? (
             <Link
               to="/membro"
               aria-current={pathname === '/membro' ? 'page' : undefined}
@@ -70,9 +114,9 @@ const Sidebar = () => {
               <i className="fa fa-user" aria-hidden="true" />
               <span>Membro</span>
             </Link>
-          )}
+          ) : null}
 
-          {isAdmin && (
+          {isAdmin ? (
             <Link
               to="/admin"
               aria-current={pathname === '/admin' ? 'page' : undefined}
@@ -81,9 +125,9 @@ const Sidebar = () => {
               <i className="fa fa-user-shield" aria-hidden="true" />
               <span>Admin</span>
             </Link>
-          )}
+          ) : null}
 
-          {usuarioId && (
+          {usuarioId ? (
             <button
               type="button"
               onClick={handleSair}
@@ -92,7 +136,7 @@ const Sidebar = () => {
               <i className="fa fa-sign-out-alt" aria-hidden="true" />
               <span>Sair</span>
             </button>
-          )}
+          ) : null}
         </nav>
       </header>
 
@@ -115,51 +159,41 @@ const Sidebar = () => {
 
           <CDBSidebarContent style={{ flex: 1 }}>
             <CDBSidebarMenu>
-              <Link to="/" aria-current={pathname === '/' ? 'page' : undefined}>
-                <CDBSidebarMenuItem icon="th-large" iconSize="lg" active={pathname === '/'}>
-                  Ponto Eletrônico
-                </CDBSidebarMenuItem>
-              </Link>
+              {itensMenuDesktop.map((item) => {
+                if (item.onClick) {
+                  return (
+                    <div
+                      key={item.key}
+                      role="button"
+                      tabIndex={0}
+                      onClick={item.onClick}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          item.onClick();
+                        }
+                      }}
+                      style={{ cursor: 'pointer' }}
+                    >
+                      <CDBSidebarMenuItem icon={item.icon} iconSize="lg" active={item.active}>
+                        {item.label}
+                      </CDBSidebarMenuItem>
+                    </div>
+                  );
+                }
 
-              {usuarioId && (
-                <Link to="/membro" aria-current={pathname === '/membro' ? 'page' : undefined}>
-                  <CDBSidebarMenuItem
-                    icon="user"
-                    iconSize="lg"
-                    active={pathname === '/membro'}
+                return (
+                  <Link
+                    key={item.key}
+                    to={item.to}
+                    aria-current={item.active ? 'page' : undefined}
                   >
-                    Área do Membro
-                  </CDBSidebarMenuItem>
-                </Link>
-              )}
-
-              {isAdmin && (
-                <Link to="/admin" aria-current={pathname === '/admin' ? 'page' : undefined}>
-                  <CDBSidebarMenuItem
-                    icon="user-shield"
-                    iconSize="lg"
-                    active={pathname === '/admin'}
-                  >
-                    Administração
-                  </CDBSidebarMenuItem>
-                </Link>
-              )}
-
-              {usuarioId && (
-                <div
-                  role="button"
-                  tabIndex={0}
-                  onClick={handleSair}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') handleSair();
-                  }}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <CDBSidebarMenuItem icon="sign-out-alt" iconSize="lg">
-                    Sair
-                  </CDBSidebarMenuItem>
-                </div>
-              )}
+                    <CDBSidebarMenuItem icon={item.icon} iconSize="lg" active={item.active}>
+                      {item.label}
+                    </CDBSidebarMenuItem>
+                  </Link>
+                );
+              })}
             </CDBSidebarMenu>
           </CDBSidebarContent>
 
