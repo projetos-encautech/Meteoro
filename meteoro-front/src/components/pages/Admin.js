@@ -43,6 +43,7 @@ import {
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 const COLD_START_DELAY_MS = 3500;
+const DEPARTAMENTO_PADRAO = "Geral";
 
 const Perm = {
   u: "usuario",
@@ -104,6 +105,12 @@ function formatarDataISO(valor) {
     return `${partes[2]}/${partes[1]}/${partes[0]}`;
   }
   return texto;
+}
+
+function obterDepartamentoUsuario(usr) {
+  const valor = usr?.Departamento ?? usr?.departamento ?? "";
+  const texto = String(valor).trim();
+  return texto || DEPARTAMENTO_PADRAO;
 }
 
 function obterSegundaFeiraAtualBrasilia() {
@@ -176,6 +183,7 @@ function Admin() {
   const [nomeUsuarioForm, setNomeUsuarioForm] = useState("");
   const [emailUsuarioForm, setEmailUsuarioForm] = useState("");
   const [cargoUsuarioForm, setCargoUsuarioForm] = useState("");
+  const [departamentoUsuarioForm, setDepartamentoUsuarioForm] = useState("");
   const [senhaUsuarioForm, setSenhaUsuarioForm] = useState("");
   const [isAdminForm, setIsAdminForm] = useState(false);
   const [primeiroLoginForm, setPrimeiroLoginForm] = useState(true);
@@ -244,6 +252,7 @@ function Admin() {
     setNomeUsuarioForm("");
     setEmailUsuarioForm("");
     setCargoUsuarioForm("");
+    setDepartamentoUsuarioForm("");
     setSenhaUsuarioForm("");
     setIsAdminForm(false);
     setPrimeiroLoginForm(true);
@@ -287,6 +296,7 @@ function Admin() {
     setNomeUsuarioForm(usr.Nome || "");
     setEmailUsuarioForm(usr.Email || "");
     setCargoUsuarioForm(usr.Cargo || "");
+    setDepartamentoUsuarioForm(obterDepartamentoUsuario(usr));
     setSenhaUsuarioForm("");
     setIsAdminForm(Number(usr.isAdmin) === 1);
     setPrimeiroLoginForm(Number(usr.primeiro_login) === 1);
@@ -429,12 +439,15 @@ function Admin() {
     try {
       const endpoint = editandoUsuarioId ? "/admin/usuarios/editar" : "/admin/usuarios/criar";
       const novoIsAdmin = isAdminForm ? 1 : 0;
+      const departamentoFinal = departamentoUsuarioForm.trim() || DEPARTAMENTO_PADRAO;
       const payload = {
         adminUsuarioId: idAdminSessao,
         usuarioId: editandoUsuarioId ? Number(editandoUsuarioId) : undefined,
         nome: nomeUsuarioForm.trim(),
         email: emailUsuarioForm.trim().toLowerCase(),
         cargo: cargoUsuarioForm.trim(),
+        departamento: departamentoFinal,
+        Departamento: departamentoFinal,
         ...(senhaUsuarioForm.trim() ? { senha: senhaUsuarioForm.trim() } : {}),
         isAdmin: novoIsAdmin,
         primeiroLogin: primeiroLoginForm ? 1 : 0,
@@ -752,7 +765,8 @@ function Admin() {
       (usr) =>
         String(usr.Nome || "").toLowerCase().includes(termo) ||
         String(usr.Email || "").toLowerCase().includes(termo) ||
-        String(usr.Cargo || "").toLowerCase().includes(termo)
+        String(usr.Cargo || "").toLowerCase().includes(termo) ||
+        obterDepartamentoUsuario(usr).toLowerCase().includes(termo)
     );
   }, [usuariosLista, buscaUsuario]);
 
@@ -966,14 +980,14 @@ function Admin() {
                 </Typography>
                 <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 2 }}>
                   {editandoUsuarioId
-                    ? "Deixe a senha em branco para manter a senha atual do membro."
-                    : "Se não preencher a senha inicial, será definida como 123456 e exigirá troca no primeiro acesso."}
+                    ? "Deixe a senha em branco para manter a senha atual do membro. Se o departamento ficar vazio, será salvo como Geral."
+                    : "Departamento é opcional (se não preencher, será salvo como Geral). Se não preencher a senha inicial, será definida como 123456 e exigirá troca no primeiro acesso."}
                 </Typography>
                 <Divider sx={{ mb: 2 }} />
 
                 <Box component="form" onSubmit={handleSalvarUsuario}>
                   <Grid container spacing={2} alignItems="center">
-                    <Grid item xs={12} sm={6} md={3}>
+                    <Grid item xs={12} sm={6} md={2.4}>
                       <TextField
                         fullWidth
                         size="small"
@@ -983,7 +997,7 @@ function Admin() {
                         onChange={(e) => setNomeUsuarioForm(e.target.value)}
                       />
                     </Grid>
-                    <Grid item xs={12} sm={6} md={3}>
+                    <Grid item xs={12} sm={6} md={2.4}>
                       <TextField
                         fullWidth
                         size="small"
@@ -994,7 +1008,7 @@ function Admin() {
                         onChange={(e) => setEmailUsuarioForm(e.target.value)}
                       />
                     </Grid>
-                    <Grid item xs={12} sm={6} md={3}>
+                    <Grid item xs={12} sm={6} md={2.4}>
                       <TextField
                         fullWidth
                         size="small"
@@ -1005,7 +1019,18 @@ function Admin() {
                         onChange={(e) => setCargoUsuarioForm(e.target.value)}
                       />
                     </Grid>
-                    <Grid item xs={12} sm={6} md={3}>
+                    <Grid item xs={12} sm={6} md={2.4}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Departamento (opcional)"
+                        placeholder="Geral"
+                        value={departamentoUsuarioForm}
+                        disabled={salvandoUsuario || zerandoHoras}
+                        onChange={(e) => setDepartamentoUsuarioForm(e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={2.4}>
                       <TextField
                         fullWidth
                         size="small"
@@ -1095,7 +1120,7 @@ function Admin() {
                   </Typography>
                   <TextField
                     size="small"
-                    placeholder="Buscar nome, e-mail ou cargo..."
+                    placeholder="Buscar nome, e-mail, cargo ou depto..."
                     value={buscaUsuario}
                     onChange={(e) => setBuscaUsuario(e.target.value)}
                     sx={{ minWidth: { xs: "100%", sm: 280 } }}
@@ -1127,6 +1152,7 @@ function Admin() {
                   ) : (
                     usuariosFiltrados.map((usr) => {
                       const ehAdmin = Number(usr.isAdmin) === 1;
+                      const departamento = obterDepartamentoUsuario(usr);
                       return (
                         <Paper key={usr.Id} variant="outlined" sx={{ p: 2 }}>
                           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
@@ -1138,7 +1164,7 @@ function Admin() {
                                 {usr.Email}
                               </Typography>
                               <Typography variant="caption" color="text.secondary" display="block">
-                                {usr.Cargo} · Total: <strong>{usr.horas || "00:00:00"}</strong>
+                                {usr.Cargo} · Depto: <strong>{departamento}</strong> · Total: <strong>{usr.horas || "00:00:00"}</strong>
                               </Typography>
                             </Box>
                             <Chip
@@ -1186,6 +1212,7 @@ function Admin() {
                         <TableCell><strong>Nome</strong></TableCell>
                         <TableCell><strong>E-mail</strong></TableCell>
                         <TableCell><strong>Cargo</strong></TableCell>
+                        <TableCell><strong>Departamento</strong></TableCell>
                         <TableCell><strong>Horas</strong></TableCell>
                         <TableCell><strong>Perfil</strong></TableCell>
                         <TableCell align="right"><strong>Ações</strong></TableCell>
@@ -1194,19 +1221,21 @@ function Admin() {
                     <TableBody>
                       {usuariosFiltrados.length === 0 ? (
                         <TableRow>
-                          <TableCell colSpan={7} align="center" sx={{ py: 3 }}>
+                          <TableCell colSpan={8} align="center" sx={{ py: 3 }}>
                             Nenhum usuário encontrado.
                           </TableCell>
                         </TableRow>
                       ) : (
                         usuariosFiltrados.map((usr) => {
                           const ehAdmin = Number(usr.isAdmin) === 1;
+                          const departamento = obterDepartamentoUsuario(usr);
                           return (
                             <TableRow key={usr.Id}>
                               <TableCell>{usr.Id}</TableCell>
                               <TableCell>{usr.Nome}</TableCell>
                               <TableCell>{usr.Email}</TableCell>
                               <TableCell>{usr.Cargo}</TableCell>
+                              <TableCell>{departamento}</TableCell>
                               <TableCell>{usr.horas || "00:00:00"}</TableCell>
                               <TableCell>
                                 <Chip
