@@ -6,6 +6,7 @@ import CssBaseline from "@mui/material/CssBaseline";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
+import Alert from "@mui/material/Alert";
 import LogoutIcon from "@mui/icons-material/Logout";
 
 import Sidebar from "../Sidebar";
@@ -104,10 +105,6 @@ function User() {
     navigate("/", { replace: true });
   }
 
-  if (!usuarioId) {
-    return null;
-  }
-
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
@@ -134,66 +131,74 @@ function User() {
             py: 3,
           }}
         >
-          <Box
-            sx={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              flexWrap: "wrap",
-              gap: 1.5,
-              mb: 2.5,
-            }}
-          >
-            <Typography variant="h5" fontWeight={700} color="#4d4b5f">
-              {nomeMembro ? `Olá, ${nomeMembro}` : "Área do Membro"}
-            </Typography>
+          {!usuarioId ? (
+            <Alert severity="info">
+              Nenhuma sessão ativa encontrada. Redirecionando para o início...
+            </Alert>
+          ) : (
+            <>
+              <Box
+                sx={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 1.5,
+                  mb: 2.5,
+                }}
+              >
+                <Typography variant="h5" fontWeight={700} color="#4d4b5f">
+                  {nomeMembro ? `Olá, ${nomeMembro}` : "Área do Membro"}
+                </Typography>
 
-            <Button
-              type="button"
-              variant="outlined"
-              color="inherit"
-              startIcon={<LogoutIcon />}
-              onClick={handleSair}
-            >
-              Sair
-            </Button>
-          </Box>
+                <Button
+                  type="button"
+                  variant="outlined"
+                  color="inherit"
+                  startIcon={<LogoutIcon />}
+                  onClick={handleSair}
+                >
+                  Sair
+                </Button>
+              </Box>
 
-          <Box
-            sx={{
-              display: "grid",
-              gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr 1fr" },
-              gap: 2.5,
-              alignItems: "start",
-            }}
-          >
-            <Box>
-              <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
-                Meu Ponto
-              </Typography>
-              <FormUsuario
-                atualizacaoKey={atualizacaoKey}
-                onPontoAlterado={() => setAtualizacaoKey((prev) => prev + 1)}
-              />
-            </Box>
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr 1fr" },
+                  gap: 2.5,
+                  alignItems: "start",
+                }}
+              >
+                <Box>
+                  <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
+                    Meu Ponto
+                  </Typography>
+                  <FormUsuario
+                    atualizacaoKey={atualizacaoKey}
+                    onPontoAlterado={() => setAtualizacaoKey((prev) => prev + 1)}
+                  />
+                </Box>
 
-            <Box>
-              <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
-                Presentes agora
-              </Typography>
-              <CardPresenca
-                atualizacaoKey={atualizacaoKey}
-                onSaidaRegistrada={() => setAtualizacaoKey((prev) => prev + 1)}
-              />
-            </Box>
+                <Box>
+                  <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
+                    Presentes agora
+                  </Typography>
+                  <CardPresenca
+                    atualizacaoKey={atualizacaoKey}
+                    onSaidaRegistrada={() => setAtualizacaoKey((prev) => prev + 1)}
+                  />
+                </Box>
 
-            <Box>
-              <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
-                Ranking e horas
-              </Typography>
-              <CardHorasFeita atualizacaoKey={atualizacaoKey} />
-            </Box>
-          </Box>
+                <Box>
+                  <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
+                    Ranking e horas
+                  </Typography>
+                  <CardHorasFeita atualizacaoKey={atualizacaoKey} />
+                </Box>
+              </Box>
+            </>
+          )}
         </Box>
       </Box>
     </ThemeProvider>
