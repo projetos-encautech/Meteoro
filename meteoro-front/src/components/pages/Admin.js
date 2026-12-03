@@ -987,7 +987,7 @@ function Admin() {
 
                 <Box component="form" onSubmit={handleSalvarUsuario}>
                   <Grid container spacing={2} alignItems="center">
-                    <Grid item xs={12} sm={6} md={2.4}>
+                    <Grid item xs={12} sm={6} md={4}>
                       <TextField
                         fullWidth
                         size="small"
@@ -997,7 +997,7 @@ function Admin() {
                         onChange={(e) => setNomeUsuarioForm(e.target.value)}
                       />
                     </Grid>
-                    <Grid item xs={12} sm={6} md={2.4}>
+                    <Grid item xs={12} sm={6} md={4}>
                       <TextField
                         fullWidth
                         size="small"
@@ -1008,7 +1008,7 @@ function Admin() {
                         onChange={(e) => setEmailUsuarioForm(e.target.value)}
                       />
                     </Grid>
-                    <Grid item xs={12} sm={6} md={2.4}>
+                    <Grid item xs={12} sm={6} md={4}>
                       <TextField
                         fullWidth
                         size="small"
@@ -1019,24 +1019,26 @@ function Admin() {
                         onChange={(e) => setCargoUsuarioForm(e.target.value)}
                       />
                     </Grid>
-                    <Grid item xs={12} sm={6} md={2.4}>
+                    <Grid item xs={12} sm={6} md={6}>
                       <TextField
                         fullWidth
                         size="small"
                         label="Departamento (opcional)"
                         placeholder="Geral"
+                        helperText="Vazio = Geral"
                         value={departamentoUsuarioForm}
                         disabled={salvandoUsuario || zerandoHoras}
                         onChange={(e) => setDepartamentoUsuarioForm(e.target.value)}
                       />
                     </Grid>
-                    <Grid item xs={12} sm={6} md={2.4}>
+                    <Grid item xs={12} sm={6} md={6}>
                       <TextField
                         fullWidth
                         size="small"
                         type="password"
                         label={editandoUsuarioId ? "Nova Senha (opcional)" : "Senha Inicial (opcional)"}
                         placeholder="Mínimo 6 caracteres"
+                        helperText="Vazio na criação = 123456"
                         value={senhaUsuarioForm}
                         disabled={salvandoUsuario || zerandoHoras}
                         onChange={(e) => setSenhaUsuarioForm(e.target.value)}
