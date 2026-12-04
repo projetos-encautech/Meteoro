@@ -525,30 +525,34 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
         </Dialog>
 
         {carregando && userData.length === 0 ? (
-          <Box sx={{ display: "flex", justifyContent: "center", py: 4 }}>
+          <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
             <CircularProgress size={28} color="primary" />
           </Box>
         ) : userData.length === 0 ? (
-          <Box
+          <Card
             sx={{
+              width: "100%",
+              maxWidth: { xs: "100%", sm: 340 },
+              mx: "auto",
               py: 3.5,
               px: 2,
               textAlign: "center",
-              borderRadius: 2,
-              backgroundColor: "rgba(0, 0, 0, 0.02)",
+              borderRadius: "12px",
+              boxShadow:
+                "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
             }}
           >
             <Typography variant="body2" color="text.secondary">
               Nenhum membro com ponto aberto no momento.
             </Typography>
-          </Box>
+          </Card>
         ) : (
           <Box
             sx={{
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
-              gap: 2,
+              gap: 1.5,
               pb: 1,
             }}
           >
@@ -652,7 +656,6 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
                 sx={{
                   width: "100%",
                   maxWidth: { xs: "100%", sm: 340 },
-                  pt: 0.5,
                 }}
               >
                 <Button

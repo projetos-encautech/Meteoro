@@ -139,9 +139,14 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
           sx={{
             py: 3.5,
             px: 2,
+            width: "100%",
+            maxWidth: { xs: "100%", sm: 340 },
+            mx: "auto",
             textAlign: "center",
-            borderRadius: 3,
-            backgroundColor: "rgba(0, 0, 0, 0.02)",
+            borderRadius: "12px",
+            bgcolor: "#ffffff",
+            boxShadow:
+              "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
           }}
         >
           <Typography variant="body2" color="text.secondary">
@@ -154,7 +159,7 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
-            gap: 1.25,
+            gap: 1.5,
             pb: 1,
           }}
         >
@@ -173,10 +178,11 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
                   gap: 1.5,
                   p: 1.5,
                   width: "100%",
-                  maxWidth: { xs: "100%", sm: 350 },
-                  mx: { xs: 0.5, sm: 2 },
-                  bgcolor: "#f5f5f5",
-                  borderRadius: 3,
+                  maxWidth: { xs: "100%", sm: 340 },
+                  mx: "auto",
+                  bgcolor: "#ffffff",
+                  borderRadius: "12px",
+                  overflow: "hidden",
                   boxShadow:
                     "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
                 }}
@@ -191,15 +197,15 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
                     bgcolor: index === 0 ? "#ffa500" : "#4d4b5f",
                     color: "#fff",
                     fontWeight: 700,
-                    fontSize: "0.9rem",
+                    fontSize: "0.95rem",
                     flexShrink: 0,
                   }}
                 >
                   {obterIniciais(user.Nome)}
                 </Avatar>
 
-                <Box sx={{ flex: 1, minWidth: 0 }}>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75 }}>
+                <Box sx={{ flex: 1, minWidth: 0, overflow: "hidden" }}>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, minWidth: 0 }}>
                     <Typography
                       variant="caption"
                       sx={{
@@ -222,8 +228,9 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
                   </Box>
 
                   <Typography
-                    variant="body2"
-                    color="text.secondary"
+                    variant="caption"
+                    color="#696c6f"
+                    display="block"
                     noWrap
                     title={user.Cargo}
                   >
@@ -257,24 +264,26 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
                       }
                     />
                     {user.motivo_semana && !emFerias && (
-                      <Typography variant="caption" color="text.secondary">
+                      <Typography variant="caption" color="text.secondary" noWrap>
                         ({user.motivo_semana})
                       </Typography>
                     )}
                   </Box>
 
                   {!emFerias && meta > 0 && (
-                    <LinearProgress
-                      variant="determinate"
-                      value={progresso}
-                      color={cumprida ? "success" : "primary"}
-                      sx={{
-                        mt: 0.75,
-                        height: 5,
-                        borderRadius: 99,
-                        bgcolor: "rgba(0, 0, 0, 0.08)",
-                      }}
-                    />
+                    <Box sx={{ width: "100%", mt: 0.75, pr: 0.25 }}>
+                      <LinearProgress
+                        variant="determinate"
+                        value={progresso}
+                        color={cumprida ? "success" : "primary"}
+                        sx={{
+                          width: "100%",
+                          height: 6,
+                          borderRadius: 99,
+                          bgcolor: "rgba(0, 0, 0, 0.08)",
+                        }}
+                      />
+                    </Box>
                   )}
                 </Box>
               </Box>
