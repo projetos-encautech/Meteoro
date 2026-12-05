@@ -553,7 +553,15 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
               flexDirection: "column",
               alignItems: "center",
               gap: 1.5,
-              pb: 1,
+              width: "100%",
+              maxWidth: { xs: "100%", sm: 340 },
+              mx: "auto",
+              height: { xs: 420, md: "calc(100vh - 190px)" },
+              maxHeight: { xs: 420, md: "calc(100vh - 190px)" },
+              minHeight: 320,
+              overflowY: "auto",
+              px: 0.5,
+              py: 0.5,
             }}
           >
             {userData.map((user, index) => (
@@ -561,7 +569,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
                 key={`${user.Id ?? "ponto"}-${index}`}
                 sx={{
                   width: "100%",
-                  maxWidth: { xs: "100%", sm: 340 },
+                  flexShrink: 0,
                   borderRadius: "12px",
                   boxShadow:
                     "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
@@ -655,7 +663,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
               <Box
                 sx={{
                   width: "100%",
-                  maxWidth: { xs: "100%", sm: 340 },
+                  flexShrink: 0,
                 }}
               >
                 <Button

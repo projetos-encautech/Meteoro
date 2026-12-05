@@ -160,7 +160,15 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
             flexDirection: "column",
             alignItems: "center",
             gap: 1.5,
-            pb: 1,
+            width: "100%",
+            maxWidth: { xs: "100%", sm: 340 },
+            mx: "auto",
+            height: { xs: 420, md: "calc(100vh - 190px)" },
+            maxHeight: { xs: 420, md: "calc(100vh - 190px)" },
+            minHeight: 320,
+            overflowY: "auto",
+            px: 0.5,
+            py: 0.5,
           }}
         >
           {userData.map((user, index) => {
@@ -178,8 +186,7 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
                   gap: 1.5,
                   p: 1.5,
                   width: "100%",
-                  maxWidth: { xs: "100%", sm: 340 },
-                  mx: "auto",
+                  flexShrink: 0,
                   bgcolor: "#ffffff",
                   borderRadius: "12px",
                   overflow: "hidden",
