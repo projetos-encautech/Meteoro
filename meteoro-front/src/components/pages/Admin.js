@@ -46,6 +46,62 @@ const API_URL = "https://meteoro-mxev.onrender.com";
 const COLD_START_DELAY_MS = 3500;
 const DEPARTAMENTO_PADRAO = "Geral";
 
+const OPCOES_DIAS_SEMANA = [
+  { valor: 1, rotulo: "Seg" },
+  { valor: 2, rotulo: "Ter" },
+  { valor: 3, rotulo: "Qua" },
+  { valor: 4, rotulo: "Qui" },
+  { valor: 5, rotulo: "Sex" },
+  { valor: 6, rotulo: "Sáb" },
+  { valor: 0, rotulo: "Dom" },
+];
+
+const EXPEDIENTE_PADRAO = {
+  diasSemana: [1, 2, 3, 4, 5],
+  horaInicio: "07:00",
+  horaFim: "19:00",
+};
+
+function normalizarDiasForm(dias) {
+  if (!Array.isArray(dias)) return [...EXPEDIENTE_PADRAO.diasSemana];
+  return Array.from(
+    new Set(
+      dias
+        .map((d) => Number(d))
+        .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    )
+  ).sort((a, b) => a - b);
+}
+
+function formatarResumoExpedienteFront(dias, horaInicio, horaFim) {
+  const ordenados = normalizarDiasForm(dias);
+  const mapa = {
+    0: "Dom",
+    1: "Seg",
+    2: "Ter",
+    3: "Qua",
+    4: "Qui",
+    5: "Sex",
+    6: "Sáb",
+  };
+  const ehSegSex =
+    ordenados.length === 5 &&
+    ordenados[0] === 1 &&
+    ordenados[1] === 2 &&
+    ordenados[2] === 3 &&
+    ordenados[3] === 4 &&
+    ordenados[4] === 5;
+  const textoDias =
+    ordenados.length === 7
+      ? "Todos os dias"
+      : ehSegSex
+        ? "Seg a Sex"
+        : ordenados.length > 0
+          ? ordenados.map((d) => mapa[d]).join(", ")
+          : "Nenhum dia";
+  return `${textoDias} • ${horaInicio || "07:00"} às ${horaFim || "19:00"}`;
+}
+
 const Perm = {
   u: "usuario",
   admin: "admin",
@@ -151,6 +207,18 @@ function Admin() {
   const [semanasConfiguradas, setSemanasConfiguradas] = useState([]);
   const [periodosFerias, setPeriodosFerias] = useState([]);
   const [locaisPermitidos, setLocaisPermitidos] = useState([]);
+
+  const [diasFuncionamento, setDiasFuncionamento] = useState(() => [...EXPEDIENTE_PADRAO.diasSemana]);
+  const [horaInicioFunc, setHoraInicioFunc] = useState(EXPEDIENTE_PADRAO.horaInicio);
+  const [horaFimFunc, setHoraFimFunc] = useState(EXPEDIENTE_PADRAO.horaFim);
+  const [expedienteAtivoResumo, setExpedienteAtivoResumo] = useState(() =>
+    formatarResumoExpedienteFront(
+      EXPEDIENTE_PADRAO.diasSemana,
+      EXPEDIENTE_PADRAO.horaInicio,
+      EXPEDIENTE_PADRAO.horaFim
+    )
+  );
+  const [salvandoFuncionamento, setSalvandoFuncionamento] = useState(false);
 
   const [tempoMinimoMinutos, setTempoMinimoMinutos] = useState("30");
   const [tempoMinimoAtivo, setTempoMinimoAtivo] = useState(30);
@@ -351,6 +419,14 @@ function Admin() {
     );
   };
 
+  const toggleDiaFuncionamento = (diaValor) => {
+    setDiasFuncionamento((prev) => {
+      const jaTem = prev.includes(diaValor);
+      const proximo = jaTem ? prev.filter((d) => d !== diaValor) : [...prev, diaValor];
+      return proximo.sort((a, b) => a - b);
+    });
+  };
+
   const carregarDadosAdmin = useCallback(
     async (preservarAlerta = false) => {
       if (!idAdminSessao || zerandoHoras) return;
@@ -367,13 +443,14 @@ function Admin() {
           usuarioId: idAdminSessao,
         };
 
-        const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo, resLocais] = await Promise.all([
+        const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo, resLocais, resFunc] = await Promise.all([
           axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
           axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
           axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
           axios.post(`${API_URL}/admin/usuarios/listar`, payloadAdmin, { timeout: 15000 }),
           axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }).catch(() => null),
           axios.post(`${API_URL}/admin/locais/listar`, payloadAdmin, { timeout: 15000 }).catch(() => null),
+          axios.get(`${API_URL}/config-funcionamento`, { timeout: 15000 }).catch(() => null),
         ]);
 
         limparColdStartTimer();
@@ -396,6 +473,17 @@ function Admin() {
         setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
         setUsuariosLista(listaUsuarios);
         setLocaisPermitidos(Array.isArray(resLocais?.data?.locais) ? resLocais.data.locais : []);
+
+        const dadosFunc = resFunc?.data || resConfigs.data?.expediente;
+        if (dadosFunc) {
+          const diasLidos = normalizarDiasForm(dadosFunc.diasSemana);
+          const inicioLido = dadosFunc.horaInicio || EXPEDIENTE_PADRAO.horaInicio;
+          const fimLido = dadosFunc.horaFim || EXPEDIENTE_PADRAO.horaFim;
+          setDiasFuncionamento(diasLidos);
+          setHoraInicioFunc(inicioLido);
+          setHoraFimFunc(fimLido);
+          setExpedienteAtivoResumo(formatarResumoExpedienteFront(diasLidos, inicioLido, fimLido));
+        }
 
         const minimoRecebido = Number(
           resMinimo?.data?.tempoMinimoMinutos ?? resConfigs.data?.tempoMinimoMinutos
@@ -432,6 +520,62 @@ function Admin() {
       carregarDadosAdmin();
     }
   }, [idAdminSessao, carregarDadosAdmin]);
+
+  const handleSalvarFuncionamento = async (e) => {
+    e.preventDefault();
+    if (salvandoFuncionamento || !idAdminSessao) return;
+
+    const diasLimpos = normalizarDiasForm(diasFuncionamento);
+    if (diasLimpos.length === 0) {
+      mostrarAlerta("warning", "Selecione pelo menos um dia da semana em que a EJ funciona.");
+      return;
+    }
+
+    if (!horaInicioFunc || !horaFimFunc) {
+      mostrarAlerta("warning", "Informe os horários de início e fim de funcionamento.");
+      return;
+    }
+
+    if (horaInicioFunc === horaFimFunc) {
+      mostrarAlerta("warning", "O horário de início e o horário de fim não podem ser iguais.");
+      return;
+    }
+
+    setSalvandoFuncionamento(true);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/admin/config-funcionamento`,
+        {
+          adminUsuarioId: idAdminSessao,
+          diasSemana: diasLimpos,
+          horaInicio: horaInicioFunc,
+          horaFim: horaFimFunc,
+        },
+        { timeout: 15000 }
+      );
+
+      limparColdStartTimer();
+      setDiasFuncionamento(diasLimpos);
+      setExpedienteAtivoResumo(
+        formatarResumoExpedienteFront(diasLimpos, horaInicioFunc, horaFimFunc)
+      );
+      mostrarAlerta(
+        "success",
+        res.data?.message || "Dias e horário de funcionamento da EJ salvos com sucesso."
+      );
+      await carregarDadosAdmin(true);
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao salvar funcionamento da EJ:", err);
+      tratarErroAdmin(err, "Erro ao salvar dias e horário de funcionamento.");
+    } finally {
+      limparColdStartTimer();
+      setSalvandoFuncionamento(false);
+    }
+  };
 
   const handleSalvarLocal = async (e) => {
     e.preventDefault();
@@ -991,7 +1135,7 @@ function Admin() {
                 {nomeAdmin ? `Administração — ${nomeAdmin}` : "Administração - Meteoro"}
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Usuários, locais e coordenadas de GPS, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
+                Dias e horário de funcionamento, locais e coordenadas de GPS, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
               </Typography>
             </Box>
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
@@ -1018,6 +1162,128 @@ function Admin() {
 
           {!semPermissaoAdmin && acessoAdminPermitido && (
             <>
+              {/* Dias e Horário de Funcionamento da EJ */}
+              <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: { xs: "column", sm: "row" },
+                    justifyContent: "space-between",
+                    alignItems: { xs: "flex-start", sm: "center" },
+                    gap: 1,
+                    mb: 1,
+                  }}
+                >
+                  <Typography variant="h6" fontWeight={600}>
+                    Dias e Horário de Funcionamento da EJ
+                  </Typography>
+                  <Chip
+                    label={expedienteAtivoResumo}
+                    color="primary"
+                    size="small"
+                  />
+                </Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Defina em quais dias da semana e em qual faixa de horário (Brasília) a EJ funciona para abertura de ponto e encerramento automático de pontos esquecidos.
+                </Typography>
+
+                <Box component="form" onSubmit={handleSalvarFuncionamento}>
+                  <Grid container spacing={2} alignItems="center">
+                    <Grid item xs={12}>
+                      <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 0.75, fontWeight: 600 }}>
+                        Dias da semana em que a EJ funciona
+                      </Typography>
+                      <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
+                        {OPCOES_DIAS_SEMANA.map((dia) => {
+                          const selecionado = diasFuncionamento.includes(dia.valor);
+                          return (
+                            <Button
+                              key={dia.valor}
+                              type="button"
+                              size="small"
+                              variant={selecionado ? "contained" : "outlined"}
+                              color={selecionado ? "primary" : "inherit"}
+                              disabled={salvandoFuncionamento}
+                              onClick={() => toggleDiaFuncionamento(dia.valor)}
+                              sx={{ minWidth: 52, fontWeight: selecionado ? 700 : 500 }}
+                            >
+                              {dia.rotulo}
+                            </Button>
+                          );
+                        })}
+                      </Stack>
+                    </Grid>
+
+                    <Grid item xs={12} sm={6} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="time"
+                        label="Início do funcionamento"
+                        InputLabelProps={{ shrink: true }}
+                        value={horaInicioFunc}
+                        disabled={salvandoFuncionamento}
+                        onChange={(e) => setHoraInicioFunc(e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="time"
+                        label="Fim do funcionamento"
+                        InputLabelProps={{ shrink: true }}
+                        value={horaFimFunc}
+                        disabled={salvandoFuncionamento}
+                        onChange={(e) => setHoraFimFunc(e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} md={3}>
+                      <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="outlined"
+                          disabled={salvandoFuncionamento}
+                          onClick={() => {
+                            setDiasFuncionamento([1, 2, 3, 4, 5]);
+                            setHoraInicioFunc("07:00");
+                            setHoraFimFunc("19:00");
+                          }}
+                        >
+                          Seg–Sex 07h–19h
+                        </Button>
+                        <Button
+                          type="button"
+                          size="small"
+                          variant="outlined"
+                          disabled={salvandoFuncionamento}
+                          onClick={() => {
+                            setDiasFuncionamento([1, 2, 3, 4, 5, 6]);
+                            setHoraInicioFunc("08:00");
+                            setHoraFimFunc("18:00");
+                          }}
+                        >
+                          Seg–Sáb 08h–18h
+                        </Button>
+                      </Stack>
+                    </Grid>
+                    <Grid item xs={12} md={3}>
+                      <Button
+                        type="submit"
+                        fullWidth
+                        variant="contained"
+                        color="primary"
+                        disabled={salvandoFuncionamento}
+                        sx={{ minHeight: 40 }}
+                      >
+                        {salvandoFuncionamento ? "Salvando..." : "Salvar Funcionamento"}
+                      </Button>
+                    </Grid>
+                  </Grid>
+                </Box>
+              </Paper>
+
               {/* Gerenciamento de Coordenadas e Locais Aceitos */}
               <Paper ref={formLocalRef} elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
                 <Box
@@ -2134,7 +2400,7 @@ function Admin() {
                             {aberto ? (
                               <Chip label="Na sede" color="warning" size="small" />
                             ) : encerradoAuto ? (
-                              <Chip label="Fechado auto (19h)" color="error" size="small" />
+                              <Chip label="Fechado auto" color="error" size="small" />
                             ) : (
                               <Chip label="Encerrado" color="success" size="small" />
                             )}
@@ -2203,7 +2469,7 @@ function Admin() {
                                 {aberto ? (
                                   <Chip label="Na sede" color="warning" size="small" />
                                 ) : encerradoAuto ? (
-                                  <Chip label="Fechado auto (19h)" color="error" size="small" />
+                                  <Chip label="Fechado auto" color="error" size="small" />
                                 ) : (
                                   <Chip label="Encerrado" color="success" size="small" />
                                 )}

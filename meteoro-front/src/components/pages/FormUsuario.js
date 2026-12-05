@@ -39,6 +39,62 @@ const LOCAIS_PADRAO = [
 const ALERTA_PRECISAO_METROS = 80;
 const COLD_START_DELAY_MS = 3500;
 const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
+const EXPEDIENTE_PADRAO = {
+  diasSemana: [1, 2, 3, 4, 5],
+  horaInicio: "07:00",
+  horaFim: "19:00",
+  resumo: "segunda a sexta, das 07:00 às 19:00",
+};
+
+const MAPA_DIA_EN_NUM = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+};
+
+function horaHHMMParaMin(str) {
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(str || "").trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function verificarExpedienteAgora(expediente) {
+  const dias = Array.isArray(expediente?.diasSemana) && expediente.diasSemana.length > 0
+    ? expediente.diasSemana.map(Number)
+    : EXPEDIENTE_PADRAO.diasSemana;
+  const minInicio = horaHHMMParaMin(expediente?.horaInicio) ?? 7 * 60;
+  const minFim = horaHHMMParaMin(expediente?.horaFim) ?? 19 * 60;
+
+  const partes = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Sao_Paulo",
+    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+
+  const map = {};
+  partes.forEach((p) => {
+    map[p.type] = p.value;
+  });
+
+  const diaNum = MAPA_DIA_EN_NUM[map.weekday] ?? 0;
+  if (!dias.includes(diaNum)) return false;
+
+  const h = Number(map.hour === "24" ? 0 : map.hour);
+  const m = Number(map.minute || 0);
+  const minAtual = h * 60 + m;
+
+  if (minFim === minInicio) return false;
+  if (minFim > minInicio) {
+    return minAtual >= minInicio && minAtual < minFim;
+  }
+  return minAtual >= minInicio || minAtual < minFim;
+}
 
 function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PADRAO) {
   const num = Number(valor);
@@ -185,6 +241,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   const [perfilMembro, setPerfilMembro] = useState(null);
   const [membroAberto, setMembroAberto] = useState(null);
   const [locaisPermitidos, setLocaisPermitidos] = useState(LOCAIS_PADRAO);
+  const [expedienteConfig, setExpedienteConfig] = useState(EXPEDIENTE_PADRAO);
   const [minimoPontoMinutos, setMinimoPontoMinutos] = useState(TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
   const [carregando, setCarregando] = useState(true);
   const [processandoAcao, setProcessandoAcao] = useState(false);
@@ -273,11 +330,12 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     }
 
     try {
-      const [resMembros, resRanking, resConfig, resLocais] = await Promise.allSettled([
+      const [resMembros, resRanking, resConfig, resLocais, resFunc] = await Promise.allSettled([
         axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 }),
         axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
         axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }),
         axios.get(`${API_URL}/config-locais-ponto`, { timeout: 15000 }),
+        axios.get(`${API_URL}/config-funcionamento`, { timeout: 15000 }),
       ]);
 
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
@@ -308,6 +366,17 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
       if (resLocais.status === "fulfilled") {
         const locaisApi = Array.isArray(resLocais.value.data?.locais) ? resLocais.value.data.locais : [];
         setLocaisPermitidos(locaisApi);
+      }
+
+      if (resFunc.status === "fulfilled" && resFunc.value.data) {
+        setExpedienteConfig({
+          diasSemana: Array.isArray(resFunc.value.data.diasSemana)
+            ? resFunc.value.data.diasSemana
+            : EXPEDIENTE_PADRAO.diasSemana,
+          horaInicio: resFunc.value.data.horaInicio || EXPEDIENTE_PADRAO.horaInicio,
+          horaFim: resFunc.value.data.horaFim || EXPEDIENTE_PADRAO.horaFim,
+          resumo: resFunc.value.data.resumo || EXPEDIENTE_PADRAO.resumo,
+        });
       }
     } catch (error) {
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
@@ -371,6 +440,15 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     if (pontoAberto || processandoAcao) return;
 
     fecharAlerta();
+
+    if (!verificarExpedienteAgora(expedienteConfig)) {
+      mostrarAlerta(
+        "warning",
+        `Registro de ponto permitido apenas ${expedienteConfig.resumo || EXPEDIENTE_PADRAO.resumo}.`
+      );
+      return;
+    }
+
     setProcessandoAcao(true);
     setEtapaAcao("gps");
 
@@ -425,7 +503,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
         } else if (err?.response?.status === 403) {
           mostrarAlerta(
             "warning",
-            dataErr?.message || "Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00."
+            dataErr?.message || `Registro de ponto permitido apenas ${expedienteConfig.resumo || EXPEDIENTE_PADRAO.resumo}.`
           );
         } else if (err?.response?.status === 429) {
           mostrarAlerta(

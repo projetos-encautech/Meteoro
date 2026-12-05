@@ -58,6 +58,24 @@ const DEPARTAMENTO_PADRAO = 'Geral';
 const SEDE_LAT_PADRAO = -21.533;
 const SEDE_LNG_PADRAO = -42.635;
 const RAIO_PERMITIDO_METROS_PADRAO = 150;
+const ATRASO_EMAIL_ENCERRAMENTO_MINUTOS = 5;
+
+// Padrão: Segunda (1) a Sexta (5), das 07:00 às 19:00 (America/Sao_Paulo)
+const EXPEDIENTE_PADRAO = {
+    diasSemana: [1, 2, 3, 4, 5],
+    horaInicio: '07:00',
+    horaFim: '19:00',
+};
+
+const NOMES_DIAS_SEMANA = {
+    0: 'Domingo',
+    1: 'Segunda-feira',
+    2: 'Terça-feira',
+    3: 'Quarta-feira',
+    4: 'Quinta-feira',
+    5: 'Sexta-feira',
+    6: 'Sábado',
+};
 
 const BREVO_API_KEY = process.env.BREVO_API_KEY;
 const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
@@ -85,8 +103,8 @@ const db = mysql.createPool({
 const estadoJobs = {
     limpezaExpirados: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
     metasSemanais: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
-    avisosPendenciaSexta: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
-    relatorioSextaGP: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
+    avisosPendenciaEncerramento: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
+    relatorioEncerramentoGP: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
     resetDomingo: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
 };
 
@@ -189,6 +207,93 @@ function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PA
         return fallback;
     }
     return num;
+}
+
+function normalizarHoraHHMM(valor) {
+    const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(valor || '').trim());
+    if (!match) return null;
+    return `${match[1]}:${match[2]}`;
+}
+
+function horaHHMMParaMinutos(horaStr) {
+    const normalizada = normalizarHoraHHMM(horaStr);
+    if (!normalizada) return null;
+    const [h, m] = normalizada.split(':').map(Number);
+    return h * 60 + m;
+}
+
+function normalizarDiasSemana(dias) {
+    if (!Array.isArray(dias)) return null;
+    const unicos = Array.from(
+        new Set(
+            dias
+                .map((d) => Number(d))
+                .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+        )
+    ).sort((a, b) => a - b);
+    return unicos;
+}
+
+function formatarResumoExpediente(expediente) {
+    const dias = normalizarDiasSemana(expediente?.diasSemana) || EXPEDIENTE_PADRAO.diasSemana;
+    const inicio = normalizarHoraHHMM(expediente?.horaInicio) || EXPEDIENTE_PADRAO.horaInicio;
+    const fim = normalizarHoraHHMM(expediente?.horaFim) || EXPEDIENTE_PADRAO.horaFim;
+
+    const nomes = dias.map((d) => NOMES_DIAS_SEMANA[d] || d);
+    const ehSegSex =
+        dias.length === 5 &&
+        dias[0] === 1 &&
+        dias[1] === 2 &&
+        dias[2] === 3 &&
+        dias[3] === 4 &&
+        dias[4] === 5;
+    const ehTodos = dias.length === 7;
+
+    const textoDias = ehTodos
+        ? 'todos os dias'
+        : ehSegSex
+            ? 'segunda a sexta'
+            : nomes.length > 0
+                ? nomes.join(', ')
+                : 'nenhum dia configurado';
+
+    return `${textoDias}, das ${inicio} às ${fim}`;
+}
+
+function parsearExpedienteValor(valorBruto) {
+    if (!valorBruto) return { ...EXPEDIENTE_PADRAO };
+    try {
+        const obj = typeof valorBruto === 'string' ? JSON.parse(valorBruto) : valorBruto;
+        const dias = normalizarDiasSemana(obj?.diasSemana);
+        const inicio = normalizarHoraHHMM(obj?.horaInicio);
+        const fim = normalizarHoraHHMM(obj?.horaFim);
+        if (!dias || dias.length === 0 || !inicio || !fim) {
+            return { ...EXPEDIENTE_PADRAO };
+        }
+        return {
+            diasSemana: dias,
+            horaInicio: inicio,
+            horaFim: fim,
+        };
+    } catch {
+        return { ...EXPEDIENTE_PADRAO };
+    }
+}
+
+function obterConfigExpediente(callback) {
+    const sql = "SELECT valor FROM ConfiguracoesSistema WHERE chave = 'expediente_funcionamento' LIMIT 1";
+    db.query(sql, (err, rows) => {
+        if (err) {
+            if (err.code !== 'ER_NO_SUCH_TABLE') {
+                console.warn('Falha ao ler expediente_funcionamento, usando padrão:', err.code || err.message);
+            }
+            return callback(null, { ...EXPEDIENTE_PADRAO });
+        }
+        if (!rows || rows.length === 0) {
+            return callback(null, { ...EXPEDIENTE_PADRAO });
+        }
+        return callback(null, parsearExpedienteValor(rows[0].valor));
+    });
 }
 
 function normalizarCoordenada(valor, min, max) {
@@ -336,7 +441,16 @@ function calcularDiferencaHHMMSS(inicio, fim, maxHoras = 12) {
     return formatarSegundosParaHHMMSS(diffSegundos);
 }
 
-// Horário comercial: Segunda a Sexta, 07:00 às 19:00 (America/Sao_Paulo)
+const MAPA_DIA_SEMANA_EN_PARA_NUM = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+};
+
 function obterAgoraBrasilia() {
     const agoraUtc = new Date();
     const partes = new Intl.DateTimeFormat('en-US', {
@@ -359,20 +473,63 @@ function obterAgoraBrasilia() {
     const hora = Number(map.hour === '24' ? 0 : map.hour);
     const minuto = Number(map.minute || 0);
     const diaSemana = map.weekday;
-    return { hora, minuto, diaSemana };
+    const diaSemanaNum = MAPA_DIA_SEMANA_EN_PARA_NUM[diaSemana] ?? 0;
+    return { hora, minuto, diaSemana, diaSemanaNum };
 }
 
-function dentroDoExpediente() {
-    const { hora, diaSemana } = obterAgoraBrasilia();
-    const diasUteis = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
-    if (!diasUteis.includes(diaSemana)) return false;
-    return hora >= 7 && hora < 19;
+function estaDentroDoExpedienteConfigurado(config = EXPEDIENTE_PADRAO) {
+    const { hora, minuto, diaSemanaNum } = obterAgoraBrasilia();
+    const dias = normalizarDiasSemana(config?.diasSemana) || EXPEDIENTE_PADRAO.diasSemana;
+    if (!dias.includes(diaSemanaNum)) return false;
+
+    const minInicio = horaHHMMParaMinutos(config?.horaInicio) ?? (7 * 60);
+    const minFim = horaHHMMParaMinutos(config?.horaFim) ?? (19 * 60);
+    const minAtual = hora * 60 + minuto;
+
+    if (minFim === minInicio) return false;
+    if (minFim > minInicio) {
+        return minAtual >= minInicio && minAtual < minFim;
+    }
+    return minAtual >= minInicio || minAtual < minFim;
 }
 
-function ehHorarioRelatorioSextaGP() {
-    const { hora, minuto, diaSemana } = obterAgoraBrasilia();
-    if (diaSemana !== 'Fri') return false;
-    return hora > 19 || (hora === 19 && minuto >= 5);
+function jaPassouDoHorarioFimHoje(config = EXPEDIENTE_PADRAO, offsetMinutos = 0) {
+    const { hora, minuto, diaSemanaNum } = obterAgoraBrasilia();
+    const dias = normalizarDiasSemana(config?.diasSemana) || EXPEDIENTE_PADRAO.diasSemana;
+    if (!dias.includes(diaSemanaNum)) return false;
+
+    const minFimBase = horaHHMMParaMinutos(config?.horaFim) ?? (19 * 60);
+    const minAlvo = minFimBase + Number(offsetMinutos || 0);
+    const minAtual = hora * 60 + minuto;
+
+    // Caso o alvo ultrapasse 23:59 (1440 min), a janela ocorre nas primeiras horas do dia seguinte
+    if (minAlvo >= 1440) {
+        return minAtual >= (minAlvo % 1440) && minAtual < minFimBase;
+    }
+    return minAtual >= minAlvo;
+}
+
+function obterUltimoDiaFuncionamentoSemana(config = EXPEDIENTE_PADRAO) {
+    const dias = normalizarDiasSemana(config?.diasSemana) || EXPEDIENTE_PADRAO.diasSemana;
+    if (dias.length === 0) return 5;
+    // Se incluir domingo (0) e houver outros dias (ex.: seg–dom), domingo encerra a semana
+    if (dias.includes(0) && dias.length > 1) return 0;
+    return dias[dias.length - 1];
+}
+
+function ehHorarioEnvioEncerramentoSemana(config = EXPEDIENTE_PADRAO) {
+    const { hora, minuto, diaSemanaNum } = obterAgoraBrasilia();
+    const ultimoDia = obterUltimoDiaFuncionamentoSemana(config);
+    if (diaSemanaNum !== ultimoDia) return false;
+
+    const minFimBase = horaHHMMParaMinutos(config?.horaFim) ?? (19 * 60);
+    const minAlvo = minFimBase + ATRASO_EMAIL_ENCERRAMENTO_MINUTOS;
+    const minAtual = hora * 60 + minuto;
+
+    if (minAlvo >= 1440) {
+        return minAtual >= (minAlvo % 1440) && minAtual < minFimBase;
+    }
+    return minAtual >= minAlvo;
 }
 
 function ehHorarioResetDomingo() {
@@ -854,26 +1011,28 @@ async function verificarENotificarMetasSemanais(callback) {
     });
 }
 
-let avisosPendenciaSextaEmAndamento = false;
+let avisosPendenciaEmAndamento = false;
 
-function verificarEEnviarAvisosPendenciaSexta(callback) {
-    if (!ehHorarioRelatorioSextaGP()) {
+function verificarEEnviarAvisosPendenciaEncerramento(expedienteCfg, callback) {
+    const expediente = expedienteCfg || EXPEDIENTE_PADRAO;
+    if (!ehHorarioEnvioEncerramentoSemana(expediente)) {
         if (callback) callback();
         return;
     }
 
-    if (avisosPendenciaSextaEmAndamento) {
+    if (avisosPendenciaEmAndamento) {
         if (callback) callback();
         return;
     }
 
-    avisosPendenciaSextaEmAndamento = true;
+    avisosPendenciaEmAndamento = true;
+    const resumoExpedienteTexto = formatarResumoExpediente(expediente);
 
     buscarDadosSemanaisMembros(async (err, membros) => {
         if (err) {
             console.error('Erro ao buscar membros para aviso individual de meta não cumprida:', err.code || err.message);
-            atualizarEstadoJob('avisosPendenciaSexta', false, err.code || err.message);
-            avisosPendenciaSextaEmAndamento = false;
+            atualizarEstadoJob('avisosPendenciaEncerramento', false, err.code || err.message);
+            avisosPendenciaEmAndamento = false;
             if (callback) callback();
             return;
         }
@@ -918,7 +1077,7 @@ function verificarEEnviarAvisosPendenciaSexta(callback) {
                             <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
                                 <h2>Aviso de Meta Semanal - Meteoro</h2>
                                 <p>Olá, <strong>${membro.Nome}</strong>.</p>
-                                <p>No fechamento desta sexta-feira (19:05), referente à semana de <strong>${periodoBR}</strong>, registramos que a meta semanal de <strong>${membro.meta_semanal_horas}h</strong> não foi atingida.</p>
+                                <p>No encerramento do expediente configurado (<strong>${resumoExpedienteTexto}</strong>, envio ${ATRASO_EMAIL_ENCERRAMENTO_MINUTOS} minutos após o fim), referente à semana de <strong>${periodoBR}</strong>, registramos que a meta semanal de <strong>${membro.meta_semanal_horas}h</strong> não foi atingida.</p>
                                 <ul>
                                     <li><strong>Horas contabilizadas na semana:</strong> ${membro.horas_semana}</li>
                                     <li><strong>Meta da semana:</strong> ${membro.meta_semanal_horas}:00:00</li>
@@ -939,27 +1098,29 @@ function verificarEEnviarAvisosPendenciaSexta(callback) {
             }
         }
 
-        atualizarEstadoJob('avisosPendenciaSexta', falhas === 0, `enviados=${enviados}, falhas=${falhas}`);
-        avisosPendenciaSextaEmAndamento = false;
+        atualizarEstadoJob('avisosPendenciaEncerramento', falhas === 0, `enviados=${enviados}, falhas=${falhas}`);
+        avisosPendenciaEmAndamento = false;
         if (callback) callback();
     });
 }
 
-let relatorioSextaEmAndamento = false;
+let relatorioEncerramentoEmAndamento = false;
 
-function verificarEEnviarRelatorioSextaGP(callback) {
-    if (!ehHorarioRelatorioSextaGP()) {
+function verificarEEnviarRelatorioEncerramentoGP(expedienteCfg, callback) {
+    const expediente = expedienteCfg || EXPEDIENTE_PADRAO;
+    if (!ehHorarioEnvioEncerramentoSemana(expediente)) {
         if (callback) callback();
         return;
     }
 
-    if (relatorioSextaEmAndamento) {
+    if (relatorioEncerramentoEmAndamento) {
         if (callback) callback();
         return;
     }
 
-    relatorioSextaEmAndamento = true;
+    relatorioEncerramentoEmAndamento = true;
     const { semanaInicio, semanaFim } = obterIntervaloSemanaBrasilia();
+    const resumoExpedienteTexto = formatarResumoExpediente(expediente);
 
     db.query(
         'SELECT semana_inicio FROM RelatoriosSemanaisGP WHERE semana_inicio = ? LIMIT 1',
@@ -967,15 +1128,15 @@ function verificarEEnviarRelatorioSextaGP(callback) {
         (checkErr, existing) => {
             if (checkErr) {
                 console.error('Erro ao checar envio do relatório semanal GP:', checkErr.code || checkErr.message);
-                atualizarEstadoJob('relatorioSextaGP', false, checkErr.code || checkErr.message);
-                relatorioSextaEmAndamento = false;
+                atualizarEstadoJob('relatorioEncerramentoGP', false, checkErr.code || checkErr.message);
+                relatorioEncerramentoEmAndamento = false;
                 if (callback) callback();
                 return;
             }
 
             if (existing && existing.length > 0) {
-                atualizarEstadoJob('relatorioSextaGP', true, `ja_enviado=${semanaInicio}`);
-                relatorioSextaEmAndamento = false;
+                atualizarEstadoJob('relatorioEncerramentoGP', true, `ja_enviado=${semanaInicio}`);
+                relatorioEncerramentoEmAndamento = false;
                 if (callback) callback();
                 return;
             }
@@ -983,8 +1144,8 @@ function verificarEEnviarRelatorioSextaGP(callback) {
             buscarDadosSemanaisMembros(async (err, membros) => {
                 if (err) {
                     console.error('Erro ao buscar dados semanais para relatório GP:', err.code || err.message);
-                    atualizarEstadoJob('relatorioSextaGP', false, err.code || err.message);
-                    relatorioSextaEmAndamento = false;
+                    atualizarEstadoJob('relatorioEncerramentoGP', false, err.code || err.message);
+                    relatorioEncerramentoEmAndamento = false;
                     if (callback) callback();
                     return;
                 }
@@ -992,8 +1153,8 @@ function verificarEEnviarRelatorioSextaGP(callback) {
                 const ativosForaFerias = (membros || []).filter((m) => !m.em_ferias);
 
                 if (ativosForaFerias.length === 0) {
-                    atualizarEstadoJob('relatorioSextaGP', true, 'sem_membros_ativos');
-                    relatorioSextaEmAndamento = false;
+                    atualizarEstadoJob('relatorioEncerramentoGP', true, 'sem_membros_ativos');
+                    relatorioEncerramentoEmAndamento = false;
                     if (callback) callback();
                     return;
                 }
@@ -1002,8 +1163,8 @@ function verificarEEnviarRelatorioSextaGP(callback) {
                 const motivoSemana = ativosForaFerias[0]?.motivo_semana || null;
 
                 if (Number(metaGeralSemana) === 0) {
-                    atualizarEstadoJob('relatorioSextaGP', true, 'meta_zero');
-                    relatorioSextaEmAndamento = false;
+                    atualizarEstadoJob('relatorioEncerramentoGP', true, 'meta_zero');
+                    relatorioEncerramentoEmAndamento = false;
                     if (callback) callback();
                     return;
                 }
@@ -1059,7 +1220,7 @@ function verificarEEnviarRelatorioSextaGP(callback) {
                             htmlContent: `
                                 <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
                                     <h2>Relatório Semanal de Horas - Meteoro (Encautech)</h2>
-                                    <p>Resumo semanal referente ao período de <strong>${periodoBR}</strong> (fechamento sexta-feira às 19:05).</p>
+                                    <p>Resumo semanal referente ao período de <strong>${periodoBR}</strong> (funcionamento configurado: <strong>${resumoExpedienteTexto}</strong>; envio ${ATRASO_EMAIL_ENCERRAMENTO_MINUTOS} minutos após o fim).</p>
                                     <p><strong>Meta vigente da semana:</strong> ${metaGeralSemana}h${motivoSemana ? ` (${motivoSemana})` : ''}</p>
                                     <hr />
 
@@ -1083,14 +1244,14 @@ function verificarEEnviarRelatorioSextaGP(callback) {
                             `,
                         });
 
-                        atualizarEstadoJob('relatorioSextaGP', true, `enviado=${semanaInicio}`);
+                        atualizarEstadoJob('relatorioEncerramentoGP', true, `enviado=${semanaInicio}`);
                         console.log(`Relatório semanal GP enviado para ${GP_REPORT_EMAIL} (${semanaInicio})`);
                     }
                 } catch (errEnvio) {
-                    atualizarEstadoJob('relatorioSextaGP', false, errEnvio.response?.data?.message || errEnvio.message);
+                    atualizarEstadoJob('relatorioEncerramentoGP', false, errEnvio.response?.data?.message || errEnvio.message);
                     console.error('Erro ao enviar relatório semanal para GP:', errEnvio.response?.data || errEnvio.message);
                 } finally {
-                    relatorioSextaEmAndamento = false;
+                    relatorioEncerramentoEmAndamento = false;
                     if (callback) callback();
                 }
             });
@@ -1170,7 +1331,7 @@ async function verificarEResetarHorasDomingo(callback) {
 
 let limpezaEmAndamento = false;
 
-// Encerra pontos esquecidos abertos (dias anteriores ou após as 19h de Brasília) e envia 1 e-mail por registro
+// Fecha pontos expirados no horário de fim configurado; envia e-mail 5 minutos após o fim
 function limparPontosExpirados(callback) {
     if (limpezaEmAndamento) {
         if (callback) callback();
@@ -1178,92 +1339,145 @@ function limparPontosExpirados(callback) {
     }
 
     limpezaEmAndamento = true;
-    const { inicioHojeUtc, fimHojeUtc } = obterIntervaloSemanaBrasilia();
-    const { hora: horaBrasilia } = obterAgoraBrasilia();
-
-    const sqlBuscarExpirados = `
-        SELECT h.Id AS HorarioId, h.Entrada, u.Id AS UsuarioId, u.Nome, u.Email
-        FROM Horarios h
-        INNER JOIN Usuario u ON u.Id = h.IdUsuario
-        WHERE h.Saida IS NULL
-          AND (
-              h.Entrada < ?
-              OR (? >= 19 AND h.Entrada >= ? AND h.Entrada < ?)
-          )
-    `;
-
-    db.query(sqlBuscarExpirados, [inicioHojeUtc, horaBrasilia, inicioHojeUtc, fimHojeUtc], async (err, registros) => {
-        if (err) {
-            console.error('Erro ao buscar pontos expirados:', err.code || err.message);
-            atualizarEstadoJob('limpezaExpirados', false, err.code || err.message);
-            limpezaEmAndamento = false;
-            if (callback) callback();
-            return;
+    obterConfigExpediente((cfgErr, expedienteCfg) => {
+        if (cfgErr) {
+            console.warn('Falha ao obter expediente na limpeza, usando padrão:', cfgErr.message);
         }
+        const expediente = expedienteCfg || EXPEDIENTE_PADRAO;
+        const { inicioHojeUtc, fimHojeUtc } = obterIntervaloSemanaBrasilia();
+        const fechamentoJaAtivoHoje = jaPassouDoHorarioFimHoje(expediente, 0) ? 1 : 0;
+        const podeEnviarEmailHoje = jaPassouDoHorarioFimHoje(expediente, ATRASO_EMAIL_ENCERRAMENTO_MINUTOS);
 
-        if (!registros || registros.length === 0) {
-            atualizarEstadoJob('limpezaExpirados', true, 'sem_expirados');
-            limpezaEmAndamento = false;
-            if (callback) callback();
-            return;
-        }
+        const sqlBuscarParaFechar = `
+            SELECT h.Id AS HorarioId, h.Entrada, h.Saida, h.aviso_ponto_aberto_enviado,
+                   u.Id AS UsuarioId, u.Nome, u.Email
+            FROM Horarios h
+            INNER JOIN Usuario u ON u.Id = h.IdUsuario
+            WHERE (
+                h.Saida IS NULL
+                AND (
+                    h.Entrada < ?
+                    OR (? = 1 AND h.Entrada >= ? AND h.Entrada < ?)
+                )
+            )
+            OR (
+                h.Saida IS NOT NULL
+                AND h.Saida = h.Entrada
+                AND h.aviso_ponto_aberto_enviado = 0
+            )
+        `;
 
-        let fechados = 0;
-        let falhas = 0;
+        db.query(
+            sqlBuscarParaFechar,
+            [inicioHojeUtc, fechamentoJaAtivoHoje, inicioHojeUtc, fimHojeUtc],
+            async (err, registros) => {
+                if (err) {
+                    console.error('Erro ao buscar pontos expirados:', err.code || err.message);
+                    atualizarEstadoJob('limpezaExpirados', false, err.code || err.message);
+                    limpezaEmAndamento = false;
+                    if (callback) callback();
+                    return;
+                }
 
-        for (const item of registros) {
-            try {
-                const fechouNoBanco = await executarEmTransacao(async (queryTx) => {
-                    const upHor = await queryTx(
-                        `
-                        UPDATE Horarios
-                        SET Saida = Entrada,
-                            aviso_ponto_aberto_enviado = 1
-                        WHERE Id = ?
-                          AND Saida IS NULL
-                          AND aviso_ponto_aberto_enviado = 0
-                        `,
-                        [item.HorarioId]
-                    );
+                if (!registros || registros.length === 0) {
+                    atualizarEstadoJob('limpezaExpirados', true, 'sem_expirados');
+                    limpezaEmAndamento = false;
+                    if (callback) callback();
+                    return;
+                }
 
-                    if (!upHor || upHor.affectedRows === 0) {
-                        return false;
-                    }
+                let fechados = 0;
+                let emailsEnviados = 0;
+                let falhas = 0;
+                const resumoExpedienteTexto = formatarResumoExpediente(expediente);
 
-                    await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [item.UsuarioId]);
-                    return true;
-                });
+                for (const item of registros) {
+                    try {
+                        const jaEstavaFechadoSemAviso =
+                            Boolean(item.Saida) && Number(item.aviso_ponto_aberto_enviado) === 0;
 
-                if (fechouNoBanco) {
-                    fechados += 1;
-                    if (item.Email) {
-                        const entradaFormatada = formatarEntradaBrasilia(item.Entrada);
-                        await enviarEmailBrevo({
-                            toEmail: item.Email,
-                            toName: item.Nome,
-                            subject: 'Aviso: Ponto eletrônico deixado em aberto - Meteoro (Encautech)',
-                            htmlContent: `
-                                <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
-                                    <h2>Ponto Eletrônico em Aberto - Meteoro</h2>
-                                    <p>Olá, <strong>${item.Nome}</strong>.</p>
-                                    <p>Identificamos que o seu ponto aberto em <strong>${entradaFormatada}</strong> não foi encerrado até o fim do expediente (segunda a sexta, das <strong>07:00 às 19:00</strong>).</p>
-                                    <p>Para evitar contagem indevida no ranking de horas e liberar o seu próximo acesso, o sistema encerrou esse registro automaticamente sem contabilizar horas.</p>
-                                    <p>Caso precise ajustar algum horário válido desse dia, entre em contato com a diretoria.</p>
-                                </div>
-                            `,
-                        });
-                        console.log(`Aviso de ponto aberto enviado via Brevo para ${item.Email}`);
+                        let fechouAgora = false;
+                        if (!jaEstavaFechadoSemAviso) {
+                            fechouAgora = await executarEmTransacao(async (queryTx) => {
+                                const upHor = await queryTx(
+                                    `
+                                    UPDATE Horarios
+                                    SET Saida = Entrada
+                                    WHERE Id = ?
+                                      AND Saida IS NULL
+                                    `,
+                                    [item.HorarioId]
+                                );
+
+                                if (!upHor || upHor.affectedRows === 0) {
+                                    return false;
+                                }
+
+                                await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [item.UsuarioId]);
+                                return true;
+                            });
+                            if (fechouAgora) {
+                                fechados += 1;
+                            }
+                        }
+
+                        const entradaAntesHoje = new Date(item.Entrada).getTime() < inicioHojeUtc.getTime();
+                        const deveEnviarEmailItem =
+                            (fechouAgora || jaEstavaFechadoSemAviso) &&
+                            (entradaAntesHoje || podeEnviarEmailHoje);
+
+                        if (deveEnviarEmailItem && item.Email) {
+                            const marcouEnvio = await new Promise((resolve, reject) => {
+                                db.query(
+                                    `
+                                    UPDATE Horarios
+                                    SET aviso_ponto_aberto_enviado = 1
+                                    WHERE Id = ?
+                                      AND aviso_ponto_aberto_enviado = 0
+                                    `,
+                                    [item.HorarioId],
+                                    (upErr, resUp) => {
+                                        if (upErr) return reject(upErr);
+                                        resolve(Boolean(resUp && resUp.affectedRows > 0));
+                                    }
+                                );
+                            });
+
+                            if (marcouEnvio) {
+                                const entradaFormatada = formatarEntradaBrasilia(item.Entrada);
+                                await enviarEmailBrevo({
+                                    toEmail: item.Email,
+                                    toName: item.Nome,
+                                    subject: 'Aviso: Ponto eletrônico deixado em aberto - Meteoro (Encautech)',
+                                    htmlContent: `
+                                        <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                                            <h2>Ponto Eletrônico em Aberto - Meteoro</h2>
+                                            <p>Olá, <strong>${item.Nome}</strong>.</p>
+                                            <p>Identificamos que o seu ponto aberto em <strong>${entradaFormatada}</strong> não foi encerrado até o fim do funcionamento configurado (${resumoExpedienteTexto}).</p>
+                                            <p>Para evitar contagem indevida no ranking de horas e liberar o seu próximo acesso, o sistema encerrou esse registro automaticamente sem contabilizar horas.</p>
+                                            <p>Caso precise ajustar algum horário válido desse dia, entre em contato com a diretoria.</p>
+                                        </div>
+                                    `,
+                                });
+                                emailsEnviados += 1;
+                                console.log(`Aviso de ponto aberto enviado via Brevo para ${item.Email}`);
+                            }
+                        }
+                    } catch (procErr) {
+                        falhas += 1;
+                        console.error(`Erro ao processar ponto expirado (${item.Email}):`, procErr.response?.data || procErr.message);
                     }
                 }
-            } catch (procErr) {
-                falhas += 1;
-                console.error(`Erro ao processar ponto expirado (${item.Email}):`, procErr.response?.data || procErr.message);
-            }
-        }
 
-        atualizarEstadoJob('limpezaExpirados', falhas === 0, `fechados=${fechados}, falhas=${falhas}`);
-        limpezaEmAndamento = false;
-        if (callback) callback();
+                atualizarEstadoJob(
+                    'limpezaExpirados',
+                    falhas === 0,
+                    `fechados=${fechados}, emails=${emailsEnviados}, falhas=${falhas}`
+                );
+                limpezaEmAndamento = false;
+                if (callback) callback();
+            }
+        );
     });
 }
 
@@ -1273,11 +1487,14 @@ app.get('/health', (req, res) => {
             console.error('Healthcheck falhou no banco:', err.code || err.message);
             return res.status(500).json({ status: 'error', db: 'disconnected' });
         }
-        limparPontosExpirados(() => {
-            verificarENotificarMetasSemanais(() => {
-                verificarEEnviarAvisosPendenciaSexta(() => {
-                    verificarEEnviarRelatorioSextaGP(() => {
-                        verificarEResetarHorasDomingo();
+        obterConfigExpediente((_, expedienteCfg) => {
+            const expediente = expedienteCfg || EXPEDIENTE_PADRAO;
+            limparPontosExpirados(() => {
+                verificarENotificarMetasSemanais(() => {
+                    verificarEEnviarAvisosPendenciaEncerramento(expediente, () => {
+                        verificarEEnviarRelatorioEncerramentoGP(expediente, () => {
+                            verificarEResetarHorasDomingo();
+                        });
                     });
                 });
             });
@@ -1298,6 +1515,21 @@ app.get('/config-minimo-ponto', (req, res) => {
         return res.json({
             tempoMinimoMinutos: minutos,
             tempoMinimoSegundos: segundos,
+        });
+    });
+});
+
+app.get('/config-funcionamento', (req, res) => {
+    obterConfigExpediente((err, expediente) => {
+        if (err) {
+            return res.status(500).json({ message: 'Erro ao consultar dias e horário de funcionamento.' });
+        }
+        return res.json({
+            diasSemana: expediente.diasSemana,
+            horaInicio: expediente.horaInicio,
+            horaFim: expediente.horaFim,
+            resumo: formatarResumoExpediente(expediente),
+            abertoAgora: estaDentroDoExpedienteConfigurado(expediente),
         });
     });
 });
@@ -1517,9 +1749,13 @@ app.post('/marcar-presenca', authLimiter, async (req, res) => {
         return res.json('Informações incorretas');
     }
 
-    if (!dentroDoExpediente()) {
+    const expedienteCfg = await new Promise((resolve) => {
+        obterConfigExpediente((_, cfg) => resolve(cfg || EXPEDIENTE_PADRAO));
+    });
+
+    if (!estaDentroDoExpedienteConfigurado(expedienteCfg)) {
         return res.status(403).json({
-            message: 'Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00.',
+            message: `Registro de ponto permitido apenas ${formatarResumoExpediente(expedienteCfg)}.`,
         });
     }
 
@@ -1822,6 +2058,71 @@ app.post('/admin/config-minimo-ponto', authLimiter, (req, res) => {
                 message: `Tempo mínimo de ponto atualizado para ${num} minuto(s).`,
                 tempoMinimoMinutos: num,
                 tempoMinimoSegundos: num * 60,
+            });
+        });
+    });
+});
+
+app.post('/admin/config-funcionamento', authLimiter, (req, res) => {
+    const { diasSemana, horaInicio, horaFim } = req.body || {};
+    const diasLimpos = normalizarDiasSemana(diasSemana);
+    const inicioLimpo = normalizarHoraHHMM(horaInicio);
+    const fimLimpo = normalizarHoraHHMM(horaFim);
+
+    if (!diasLimpos || diasLimpos.length === 0) {
+        return res.status(400).json({
+            message: 'Selecione pelo menos um dia da semana de funcionamento.',
+        });
+    }
+
+    if (!inicioLimpo || !fimLimpo) {
+        return res.status(400).json({
+            message: 'Informe horários válidos de início e fim no formato HH:MM.',
+        });
+    }
+
+    if (horaHHMMParaMinutos(inicioLimpo) === horaHHMMParaMinutos(fimLimpo)) {
+        return res.status(400).json({
+            message: 'O horário de início e o horário de fim não podem ser iguais.',
+        });
+    }
+
+    autenticarAdmin(req.body, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const payloadExpediente = {
+            diasSemana: diasLimpos,
+            horaInicio: inicioLimpo,
+            horaFim: fimLimpo,
+        };
+
+        const sql = `
+            INSERT INTO ConfiguracoesSistema (chave, valor, atualizado_em)
+            VALUES ('expediente_funcionamento', ?, NOW())
+            ON DUPLICATE KEY UPDATE valor = VALUES(valor), atualizado_em = NOW()
+        `;
+
+        db.query(sql, [JSON.stringify(payloadExpediente)], (err) => {
+            if (err) {
+                console.error('Erro ao salvar funcionamento da EJ:', err);
+                return res.status(500).json({ message: 'Erro ao salvar dias e horário de funcionamento.' });
+            }
+            const resumo = formatarResumoExpediente(payloadExpediente);
+            registrarAuditoriaAdmin(
+                admin,
+                'CONFIG_FUNCIONAMENTO',
+                `dias=${diasLimpos.join(',')}, inicio=${inicioLimpo}, fim=${fimLimpo}`
+            );
+            return res.json({
+                message: `Funcionamento atualizado: ${resumo}.`,
+                ...payloadExpediente,
+                resumo,
+                abertoAgora: estaDentroDoExpedienteConfigurado(payloadExpediente),
             });
         });
     });
@@ -2400,9 +2701,12 @@ app.post('/admin/listar-configuracoes', authLimiter, (req, res) => {
             `;
             db.query(sqlFerias, (errF, ferias) => {
                 if (errF) return res.status(500).json({ message: 'Erro ao listar períodos de férias.' });
-                return res.json({
-                    semanas: semanas || [],
-                    ferias: ferias || [],
+                obterConfigExpediente((_, expediente) => {
+                    return res.json({
+                        semanas: semanas || [],
+                        ferias: ferias || [],
+                        expediente,
+                    });
                 });
             });
         });
