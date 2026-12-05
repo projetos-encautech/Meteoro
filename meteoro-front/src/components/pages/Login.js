@@ -28,8 +28,8 @@ function Login() {
   }
 
   return (
-    <div className="d-flex vh-100 justify-content-center align-items-center px-3">
-      <div className="p-3 w-100" style={{ maxWidth: "420px" }}>
+    <div className="d-flex min-vh-100 justify-content-center align-items-center px-3 py-4">
+      <div className="w-100" style={{ maxWidth: "420px" }}>
         <Formlogin onPresencaRegistrada={handleConcluido} />
       </div>
     </div>

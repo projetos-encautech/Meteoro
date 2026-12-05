@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import Card from "@mui/material/Card";
 import Button from "@mui/material/Button";
 import CssBaseline from "@mui/material/CssBaseline";
 import TextField from "@mui/material/TextField";
@@ -15,6 +16,7 @@ import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
 
 import axios from "axios";
+import logoEncautech from "./img/Logo.png";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 export const CHAVE_USUARIO_ATIVO = "meteoro_usuario_ativo";
@@ -148,6 +150,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
   const [mostrarSenha, setMostrarSenha] = useState(false);
   const [mostrarNovaSenha, setMostrarNovaSenha] = useState(false);
   const [autenticando, setAutenticando] = useState(false);
+  const [logoErro, setLogoErro] = useState(false);
 
   const [modo, setModo] = useState("login");
   const [emailReset, setEmailReset] = useState("");
@@ -423,23 +426,70 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
-      <AlertMessage
-        open={alertOpen}
-        severity={alertSeverity}
-        content={alertContent}
-        handleClose={handleCloseAlert}
-      />
-      <Container component="main" maxWidth="xs" disableGutters>
-        <Box
+      <Container
+        component="main"
+        maxWidth="xs"
+        disableGutters
+        sx={{
+          width: "100%",
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+        }}
+      >
+        <Card
           sx={{
-            marginTop: { xs: 1.5, sm: 4 },
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
+            width: "100%",
+            p: { xs: 2.5, sm: 3.5 },
+            borderRadius: "12px",
+            boxShadow:
+              "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
           }}
         >
+          <Box
+            sx={{
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              mb: 1.5,
+            }}
+          >
+            {!logoErro ? (
+              <Box
+                component="img"
+                src={logoEncautech}
+                alt="encautech"
+                onError={() => setLogoErro(true)}
+                sx={{
+                  maxHeight: 64,
+                  maxWidth: 210,
+                  width: "auto",
+                  height: "auto",
+                  objectFit: "contain",
+                  mb: 0.5,
+                }}
+              />
+            ) : (
+              <Typography
+                variant="h5"
+                fontWeight={800}
+                color="#4d4b5f"
+                sx={{ mb: 0.5 }}
+              >
+                encautech
+              </Typography>
+            )}
+          </Box>
+
+          <AlertMessage
+            open={alertOpen}
+            severity={alertSeverity}
+            content={alertContent}
+            handleClose={handleCloseAlert}
+          />
+
           {modo === "login" && (
-            <Box component="form" onSubmit={handelEntrar} noValidate sx={{ mt: 0.5, width: "100%" }}>
+            <Box component="form" onSubmit={handelEntrar} noValidate sx={{ width: "100%" }}>
               <TextField
                 margin="normal"
                 type="email"
@@ -488,7 +538,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
                 fullWidth
                 variant="contained"
                 disabled={autenticando}
-                sx={{ mt: 2.5, mb: 1.5, py: 1.5, fontWeight: 600 }}
+                sx={{ mt: 2.5, mb: 1.5, py: 1.4, fontWeight: 700 }}
               >
                 {autenticando ? "Entrando..." : "Entrar"}
               </Button>
@@ -508,7 +558,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
           )}
 
           {modo === "solicitar" && (
-            <Box component="form" onSubmit={handleSolicitarCodigo} noValidate sx={{ mt: 0.5, width: "100%" }}>
+            <Box component="form" onSubmit={handleSolicitarCodigo} noValidate sx={{ width: "100%" }}>
               <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
                 Enviar código por e-mail
               </Typography>
@@ -529,7 +579,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
                 fullWidth
                 variant="contained"
                 disabled={enviandoReset}
-                sx={{ mt: 2, mb: 1.5, py: 1.4, fontWeight: 600 }}
+                sx={{ mt: 2, mb: 1.5, py: 1.4, fontWeight: 700 }}
               >
                 {enviandoReset ? "Enviando..." : "Enviar código"}
               </Button>
@@ -557,7 +607,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
           )}
 
           {modo === "confirmar" && (
-            <Box component="form" onSubmit={handleRedefinirSenha} noValidate sx={{ mt: 0.5, width: "100%" }}>
+            <Box component="form" onSubmit={handleRedefinirSenha} noValidate sx={{ width: "100%" }}>
               <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
                 Confirmar código e nova senha
               </Typography>
@@ -615,7 +665,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
                 fullWidth
                 variant="contained"
                 disabled={enviandoReset}
-                sx={{ mt: 2, mb: 1.5, py: 1.4, fontWeight: 600 }}
+                sx={{ mt: 2, mb: 1.5, py: 1.4, fontWeight: 700 }}
               >
                 {enviandoReset ? "Salvando..." : "Salvar nova senha"}
               </Button>
@@ -641,7 +691,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
               </Box>
             </Box>
           )}
-        </Box>
+        </Card>
       </Container>
     </ThemeProvider>
   );
