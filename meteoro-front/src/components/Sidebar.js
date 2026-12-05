@@ -53,16 +53,6 @@ const Sidebar = () => {
       },
     ];
 
-    if (usuarioId) {
-      itens.push({
-        key: 'membro',
-        to: '/membro',
-        icon: 'user',
-        label: 'Área do Membro',
-        active: pathname === '/membro',
-      });
-    }
-
     if (isAdmin) {
       itens.push({
         key: 'admin',
@@ -104,17 +94,6 @@ const Sidebar = () => {
             <i className="fa fa-th-large" aria-hidden="true" />
             <span>Ponto</span>
           </Link>
-
-          {usuarioId ? (
-            <Link
-              to="/membro"
-              aria-current={pathname === '/membro' ? 'page' : undefined}
-              className={`meteoro-topbar-link ${pathname === '/membro' ? 'active' : ''}`}
-            >
-              <i className="fa fa-user" aria-hidden="true" />
-              <span>Membro</span>
-            </Link>
-          ) : null}
 
           {isAdmin ? (
             <Link
