@@ -25,74 +25,22 @@ import {
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 
-// Fallback da sede (CEFET-MG Leopoldina), raio permitido e tempo mínimo de ponto
-const SEDE_PADRAO = {
-  Id: 0,
-  Nome: "Sede Principal (CEFET-MG Leopoldina)",
-  Latitude: -21.533,
-  Longitude: -42.635,
-  RaioMetros: 150,
-  Ativo: 1,
-};
+// Coordenadas da sede (CEFET-MG Leopoldina), raio permitido e fallback do tempo mínimo de ponto
+const SEDE_LAT = -21.533;
+const SEDE_LNG = -42.635;
+const RAIO_PERMITIDO_METROS = 150;
 const ALERTA_PRECISAO_METROS = 80;
 const COLD_START_DELAY_MS = 3500;
 const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
-const EXPEDIENTE_PADRAO = {
-  diasSemana: [1, 2, 3, 4, 5],
-  horaInicio: "07:00",
-  horaFim: "19:00",
-  resumo: "segunda a sexta, das 07:00 às 19:00",
+
+const SEDE_PADRAO = {
+  Id: 0,
+  Nome: "Sede Principal (CEFET-MG Leopoldina)",
+  Latitude: SEDE_LAT,
+  Longitude: SEDE_LNG,
+  RaioMetros: RAIO_PERMITIDO_METROS,
+  Ativo: 1,
 };
-
-const MAPA_DIA_EN_NUM = {
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-};
-
-function horaHHMMParaMin(str) {
-  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(str || "").trim());
-  if (!m) return null;
-  return Number(m[1]) * 60 + Number(m[2]);
-}
-
-function verificarExpedienteAgora(expediente) {
-  const dias = Array.isArray(expediente?.diasSemana) && expediente.diasSemana.length > 0
-    ? expediente.diasSemana.map(Number)
-    : EXPEDIENTE_PADRAO.diasSemana;
-  const minInicio = horaHHMMParaMin(expediente?.horaInicio) ?? 7 * 60;
-  const minFim = horaHHMMParaMin(expediente?.horaFim) ?? 19 * 60;
-
-  const partes = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Sao_Paulo",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date());
-
-  const map = {};
-  partes.forEach((p) => {
-    map[p.type] = p.value;
-  });
-
-  const diaNum = MAPA_DIA_EN_NUM[map.weekday] ?? 0;
-  if (!dias.includes(diaNum)) return false;
-
-  const h = Number(map.hour === "24" ? 0 : map.hour);
-  const m = Number(map.minute || 0);
-  const minAtual = h * 60 + m;
-
-  if (minFim === minInicio) return false;
-  if (minFim > minInicio) {
-    return minAtual >= minInicio && minAtual < minFim;
-  }
-  return minAtual >= minInicio || minAtual < minFim;
-}
 
 function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PADRAO) {
   const num = Number(valor);
@@ -100,6 +48,28 @@ function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PA
     return fallback;
   }
   return num;
+}
+
+function normalizarLocais(lista) {
+  if (!Array.isArray(lista)) return [SEDE_PADRAO];
+  const validos = lista
+    .filter((item) => item && (item.Ativo === undefined || Number(item.Ativo) === 1))
+    .map((item, idx) => {
+      const lat = Number(item.Latitude ?? item.latitude);
+      const lng = Number(item.Longitude ?? item.longitude);
+      const raio = Number(item.RaioMetros ?? item.raioMetros ?? RAIO_PERMITIDO_METROS);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+      return {
+        Id: item.Id ?? item.id ?? idx + 1,
+        Nome: String(item.Nome ?? item.nome ?? `Local ${idx + 1}`),
+        Latitude: lat,
+        Longitude: lng,
+        RaioMetros: Number.isFinite(raio) && raio > 0 ? raio : RAIO_PERMITIDO_METROS,
+      };
+    })
+    .filter(Boolean);
+
+  return validos.length > 0 ? validos : [SEDE_PADRAO];
 }
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
@@ -118,46 +88,45 @@ function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   return R * c;
 }
 
-function avaliarLocalizacaoContraLocais(latitude, longitude, locais) {
-  const lista = Array.isArray(locais) && locais.length > 0 ? locais : [SEDE_PADRAO];
+function avaliarLocalizacaoPermitida(latitude, longitude, locais) {
+  const lista = normalizarLocais(locais);
+  let melhorLocal = null;
   let menorDistancia = Infinity;
-  let localMaisProximo = lista[0];
 
   for (const local of lista) {
-    const raio = Number(local.RaioMetros) > 0 ? Number(local.RaioMetros) : SEDE_PADRAO.RaioMetros;
-    const dist = calcularDistanciaMetros(
+    const distancia = calcularDistanciaMetros(
       latitude,
       longitude,
-      Number(local.Latitude),
-      Number(local.Longitude)
+      local.Latitude,
+      local.Longitude
     );
-    if (dist < menorDistancia) {
-      menorDistancia = dist;
-      localMaisProximo = local;
-    }
-    if (dist <= raio) {
+    if (distancia <= local.RaioMetros) {
       return {
         permitido: true,
         local,
-        distancia: Math.round(dist),
+        distancia,
       };
+    }
+    if (distancia < menorDistancia) {
+      menorDistancia = distancia;
+      melhorLocal = local;
     }
   }
 
   return {
     permitido: false,
-    localMaisProximo,
-    distancia: Number.isFinite(menorDistancia) ? Math.round(menorDistancia) : null,
+    local: melhorLocal,
+    distancia: Number.isFinite(menorDistancia) ? menorDistancia : null,
   };
 }
 
-function obterMensagemErroGeolocalizacao(error, acao = "registrar o ponto") {
+function obterMensagemErroGeolocalizacao(error) {
   if (!error) {
-    return `Não foi possível obter sua localização. Ative o GPS e tente novamente para ${acao}.`;
+    return "Não foi possível obter sua localização. Ative o GPS e tente novamente.";
   }
   switch (error.code) {
     case 1:
-      return `Permissão de localização negada. Ative o acesso à localização nas configurações do navegador/aparelho para ${acao}.`;
+      return "Permissão de localização negada. Ative o acesso à localização nas configurações do navegador/aparelho para fechar o ponto.";
     case 2:
       return "Sinal de localização indisponível no momento. Se estiver em área fechada, aproxime-se de janela/área aberta e tente novamente.";
     case 3:
@@ -209,13 +178,6 @@ function formatarMinutosSegundos(totalSegundos) {
   return `${String(minutos).padStart(2, "0")}min ${String(restoSegundos).padStart(2, "0")}s`;
 }
 
-function obterIniciais(nome) {
-  if (!nome || typeof nome !== "string") return "E";
-  const partes = nome.trim().split(/\s+/);
-  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
-  return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
-}
-
 const theme = createTheme({
   palette: {
     mode: "light",
@@ -234,19 +196,28 @@ const theme = createTheme({
   },
 });
 
-function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
+function obterIniciais(nome) {
+  if (!nome || typeof nome !== "string") return "E";
+  const partes = nome.trim().split(/\s+/);
+  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
+  return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
+}
+
+function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }) {
+  const notificarSaida = onSaidaRegistrada || onPontoAlterado;
+  const [userData, setUserData] = useState([]);
   const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
-  const [perfilMembro, setPerfilMembro] = useState(null);
-  const [membroAberto, setMembroAberto] = useState(null);
-  const [locaisPermitidos, setLocaisPermitidos] = useState([SEDE_PADRAO]);
-  const [expedienteConfig, setExpedienteConfig] = useState(EXPEDIENTE_PADRAO);
   const [minimoPontoMinutos, setMinimoPontoMinutos] = useState(TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
+  const [locaisPermitidos, setLocaisPermitidos] = useState([SEDE_PADRAO]);
+  const [resumoExpediente, setResumoExpediente] = useState("segunda a sexta, das 07:00 às 19:00");
   const [carregando, setCarregando] = useState(true);
-  const [processandoAcao, setProcessandoAcao] = useState(false);
+  const [encerrandoProprioPonto, setEncerrandoProprioPonto] = useState(false);
   const [etapaAcao, setEtapaAcao] = useState("");
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
   const [dialogMinimo, setDialogMinimo] = useState({
     open: false,
+    idAlvo: null,
+    emailAlvo: "",
     accuracy: null,
     coords: null,
     segundosDecorridos: 0,
@@ -256,11 +227,13 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
   const coldStartTimerRef = useRef(null);
   const desmontadoRef = useRef(false);
   const requisicaoSeqRef = useRef(0);
+  const temDadosRef = useRef(false);
+
+  useEffect(() => {
+    temDadosRef.current = userData.length > 0;
+  }, [userData.length]);
 
   const minimoPontoSegundos = minimoPontoMinutos * 60;
-  const pontoAberto = Boolean(membroAberto);
-  const nomeExibido = membroAberto?.Nome || perfilMembro?.Nome || `Membro #${usuarioAtivoId || ""}`;
-  const cargoExibido = membroAberto?.Cargo || perfilMembro?.Cargo || "";
 
   const limparColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current) {
@@ -294,12 +267,9 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
     setAlerta({ open: true, severity, message });
   }, []);
 
-  const fecharAlerta = () => {
-    setAlerta((prev) => ({ ...prev, open: false }));
-  };
-
   const agendarAvisoColdStart = useCallback(() => {
     limparColdStartTimer();
+    if (temDadosRef.current) return;
     coldStartTimerRef.current = setTimeout(() => {
       if (!desmontadoRef.current) {
         mostrarAlerta(
@@ -310,238 +280,90 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
     }, COLD_START_DELAY_MS);
   }, [limparColdStartTimer, mostrarAlerta]);
 
-  const fetchEstadoUsuario = useCallback(async () => {
+  const fecharAlerta = () => {
+    setAlerta((prev) => ({ ...prev, open: false }));
+  };
+
+  const fetchData = useCallback(async () => {
     const seqAtual = ++requisicaoSeqRef.current;
-    const idAtual = obterUsuarioAtivoSessao() || usuarioAtivoId;
-
-    if (!idAtual) {
-      if (!desmontadoRef.current && seqAtual === requisicaoSeqRef.current) {
-        setPerfilMembro(null);
-        setMembroAberto(null);
-        setCarregando(false);
-      }
-      return;
-    }
-
     if (!desmontadoRef.current) {
       setCarregando(true);
     }
-
+    agendarAvisoColdStart();
     try {
-      const [resMembros, resRanking, resConfig, resLocais, resFunc] = await Promise.allSettled([
+      const [resMembros, resConfig, resLocais, resFunc] = await Promise.allSettled([
         axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 }),
-        axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
         axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }),
         axios.get(`${API_URL}/config-locais-ponto`, { timeout: 15000 }),
         axios.get(`${API_URL}/config-funcionamento`, { timeout: 15000 }),
       ]);
 
+      limparColdStartTimer();
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
 
-      if (resMembros.status === "fulfilled") {
-        const lista = Array.isArray(resMembros.value.data) ? resMembros.value.data : [];
-        const encontrado = lista.find((m) => String(m.Id) === String(idAtual)) || null;
-        setMembroAberto(encontrado);
+      if (resMembros.status !== "fulfilled") {
+        throw resMembros.reason;
       }
 
-      if (resRanking.status === "fulfilled") {
-        const listaRanking = Array.isArray(resRanking.value.data) ? resRanking.value.data : [];
-        const membroRanking = listaRanking.find((m) => String(m.Id) === String(idAtual)) || null;
-        if (membroRanking) {
-          setPerfilMembro(membroRanking);
-        }
-      }
+      const lista = Array.isArray(resMembros.value.data) ? resMembros.value.data : [];
+      setUserData(lista);
 
       if (resConfig.status === "fulfilled") {
-        setMinimoPontoMinutos(
-          normalizarMinutosMinimo(
-            resConfig.value.data?.tempoMinimoMinutos,
-            TEMPO_MINIMO_PONTO_MINUTOS_PADRAO
-          )
+        const minsConfig = normalizarMinutosMinimo(
+          resConfig.value.data?.tempoMinimoMinutos,
+          TEMPO_MINIMO_PONTO_MINUTOS_PADRAO
         );
+        setMinimoPontoMinutos(minsConfig);
       }
 
       if (resLocais.status === "fulfilled") {
-        const locaisApi = Array.isArray(resLocais.value.data?.locais) ? resLocais.value.data.locais : [];
-        setLocaisPermitidos(locaisApi);
+        const dadosLocais = Array.isArray(resLocais.value.data)
+          ? resLocais.value.data
+          : resLocais.value.data?.locais;
+        setLocaisPermitidos(normalizarLocais(dadosLocais));
       }
 
-      if (resFunc.status === "fulfilled" && resFunc.value.data) {
-        setExpedienteConfig({
-          diasSemana: Array.isArray(resFunc.value.data.diasSemana)
-            ? resFunc.value.data.diasSemana
-            : EXPEDIENTE_PADRAO.diasSemana,
-          horaInicio: resFunc.value.data.horaInicio || EXPEDIENTE_PADRAO.horaInicio,
-          horaFim: resFunc.value.data.horaFim || EXPEDIENTE_PADRAO.horaFim,
-          resumo: resFunc.value.data.resumo || EXPEDIENTE_PADRAO.resumo,
-        });
+      if (resFunc.status === "fulfilled" && resFunc.value.data?.resumo) {
+        setResumoExpediente(String(resFunc.value.data.resumo));
       }
     } catch (error) {
+      limparColdStartTimer();
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
-      console.error("Erro ao carregar estado do ponto:", error);
+      console.error("Erro ao buscar dados da API:", error);
+      mostrarAlerta("error", "Não foi possível atualizar a lista de pontos abertos.");
     } finally {
+      limparColdStartTimer();
       if (!desmontadoRef.current && seqAtual === requisicaoSeqRef.current) {
         setCarregando(false);
       }
     }
-  }, [usuarioAtivoId]);
+  }, [agendarAvisoColdStart, limparColdStartTimer, mostrarAlerta]);
 
   useEffect(() => {
-    fetchEstadoUsuario();
-  }, [fetchEstadoUsuario, atualizacaoKey]);
+    fetchData();
+  }, [fetchData, atualizacaoKey]);
 
-  async function verificarLocalizacaoSede(acaoDescricao) {
-    if (!navigator.geolocation) {
-      throw { tipo: "NO_GEO" };
-    }
-    const position = await obterPosicaoComFallback();
-    const { latitude, longitude, accuracy } = position.coords;
-    const avaliacao = avaliarLocalizacaoContraLocais(latitude, longitude, locaisPermitidos);
+  const proprioPontoAberto = Boolean(
+    usuarioAtivoId && userData.some((m) => String(m.Id) === String(usuarioAtivoId))
+  );
 
-    console.debug("[GEO_PONTO]", {
-      acao: acaoDescricao,
-      latitude,
-      longitude,
-      accuracy: typeof accuracy === "number" ? Math.round(accuracy) : null,
-      permitido: avaliacao.permitido,
-      distancia: avaliacao.distancia,
-      local: avaliacao.local?.Nome || avaliacao.localMaisProximo?.Nome || null,
-    });
-
-    if (!avaliacao.permitido) {
-      const margemGps =
-        typeof accuracy === "number" ? ` (GPS ±${Math.round(accuracy)}m)` : "";
-      const refLocal = avaliacao.localMaisProximo?.Nome
-        ? ` mais próximo: ${avaliacao.localMaisProximo.Nome}`
-        : "";
-      const distTexto = avaliacao.distancia !== null ? ` — distância atual: ${avaliacao.distancia}m` : "";
-      throw {
-        tipo: "FORA_DA_SEDE",
-        mensagem: `É necessário estar em um local autorizado para ${acaoDescricao}${distTexto}${refLocal}${margemGps}.`,
-      };
-    }
-
-    return {
-      distancia: avaliacao.distancia,
-      accuracy,
-      local: avaliacao.local,
-      coords: { latitude, longitude },
-    };
-  }
-
-  async function handleAbrirPonto() {
-    const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
-    if (!idAlvo) {
-      mostrarAlerta("warning", "Sessão não identificada. Faça login para abrir o ponto.");
-      return;
-    }
-    if (pontoAberto || processandoAcao) return;
-
-    fecharAlerta();
-
-    if (!verificarExpedienteAgora(expedienteConfig)) {
-      mostrarAlerta(
-        "warning",
-        `Registro de ponto permitido apenas ${expedienteConfig.resumo || EXPEDIENTE_PADRAO.resumo}.`
-      );
-      return;
-    }
-
-    setProcessandoAcao(true);
-    setEtapaAcao("gps");
-
-    try {
-      const { accuracy, local, coords } = await verificarLocalizacaoSede("abrir o ponto");
-      if (desmontadoRef.current) return;
-
-      setEtapaAcao("api");
-      agendarAvisoColdStart();
-
-      const res = await axios.post(
-        `${API_URL}/marcar-presenca`,
-        {
-          Id: Number(idAlvo),
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-        },
-        { timeout: 15000 }
-      );
-      limparColdStartTimer();
-      if (desmontadoRef.current) return;
-
-      if (res.data === "Informações incorretas") {
-        mostrarAlerta("error", "Não foi possível abrir o ponto com o usuário da sessão.");
-        return;
-      }
-
-      const avisoPrecisao =
-        typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
-          ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
-          : "";
-      const nomeLocalTexto = local?.Nome ? ` (${local.Nome})` : "";
-
-      mostrarAlerta("success", `Ponto aberto com sucesso${nomeLocalTexto}!${avisoPrecisao}`);
-      await fetchEstadoUsuario();
-      if (onPontoAlterado) onPontoAlterado("aberto");
-    } catch (err) {
-      limparColdStartTimer();
-      if (desmontadoRef.current) return;
-
-      if (err?.tipo === "NO_GEO") {
-        mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
-      } else if (err?.tipo === "FORA_DA_SEDE") {
-        mostrarAlerta("warning", err.mensagem);
-      } else if (err && typeof err.code === "number") {
-        mostrarAlerta("error", obterMensagemErroGeolocalizacao(err, "abrir o ponto"));
-      } else {
-        const dataErr = err?.response?.data;
-        if (err?.response?.status === 409) {
-          mostrarAlerta("info", dataErr?.message || "Você já possui um ponto aberto no momento.");
-          await fetchEstadoUsuario();
-        } else if (err?.response?.status === 403) {
-          mostrarAlerta(
-            "warning",
-            dataErr?.message || `Registro de ponto permitido apenas ${expedienteConfig.resumo || EXPEDIENTE_PADRAO.resumo}.`
-          );
-        } else if (err?.response?.status === 429) {
-          mostrarAlerta(
-            "warning",
-            dataErr?.message || "Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente."
-          );
-        } else if (err?.code === "ECONNABORTED") {
-          mostrarAlerta("error", "O servidor demorou para responder ao abrir o ponto. Tente novamente.");
-        } else {
-          mostrarAlerta("error", dataErr?.message || "Erro ao abrir o ponto.");
-        }
-      }
-    } finally {
-      limparColdStartTimer();
-      if (!desmontadoRef.current) {
-        setProcessandoAcao(false);
-        setEtapaAcao("");
-      }
-    }
-  }
-
-  const enviarFechamentoParaApi = useCallback(
+  const enviarSaidaParaApi = useCallback(
     async ({
-      descartarHoras = false,
-      accuracy = null,
+      idAlvo,
+      emailAlvo,
+      accuracy,
       coords = null,
+      descartarHoras = false,
       minimoAplicado = minimoPontoMinutos,
     }) => {
-      const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
-      if (!idAlvo || processandoAcao) return;
-
-      setProcessandoAcao(true);
+      setEncerrandoProprioPonto(true);
       setEtapaAcao("api");
       agendarAvisoColdStart();
 
       try {
-        const emailMembro = membroAberto?.Email || perfilMembro?.Email;
         const payloadSaida = {
           Id: Number(idAlvo),
-          ...(emailMembro ? { email: String(emailMembro).trim().toLowerCase() } : {}),
+          ...(emailAlvo ? { email: emailAlvo } : {}),
           ...(descartarHoras ? { descartarHoras: true } : {}),
           ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
         };
@@ -555,13 +377,18 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
         if (desmontadoRef.current) return;
 
         if (res.data === "Informações incorretas") {
-          await fetchEstadoUsuario();
-          if (onPontoAlterado) onPontoAlterado("fechado");
-          mostrarAlerta("info", "Seu ponto já havia sido encerrado. O status foi sincronizado.");
+          await fetchData();
+          if (notificarSaida) notificarSaida("fechado");
+          mostrarAlerta("info", "Seu ponto já havia sido encerrado. A lista foi sincronizada.");
           return;
         }
 
-        const avisoPrecisao =
+        await fetchData();
+        if (notificarSaida) {
+          notificarSaida("fechado");
+        }
+
+        const avisoPrecisaoBaixa =
           typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
             ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
             : "";
@@ -569,17 +396,14 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
         if (descartarHoras) {
           mostrarAlerta(
             "info",
-            `Ponto fechado sem contabilizar horas (tempo inferior ao mínimo de ${minimoAplicado} minuto(s)).${avisoPrecisao}`
+            `Ponto fechado sem contabilizar horas (tempo inferior ao mínimo de ${minimoAplicado} minuto(s)).${avisoPrecisaoBaixa}`
           );
         } else {
           mostrarAlerta(
             "success",
-            `Seu ponto foi fechado e suas horas foram atualizadas!${avisoPrecisao}`
+            `Seu ponto foi fechado e suas horas foram atualizadas!${avisoPrecisaoBaixa}`
           );
         }
-
-        await fetchEstadoUsuario();
-        if (onPontoAlterado) onPontoAlterado("fechado");
       } catch (err) {
         limparColdStartTimer();
         if (desmontadoRef.current) return;
@@ -592,6 +416,8 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
           setMinimoPontoMinutos(minsServidor);
           setDialogMinimo({
             open: true,
+            idAlvo,
+            emailAlvo,
             accuracy,
             coords,
             segundosDecorridos: Math.max(0, minsServidor * 60 - 1),
@@ -600,6 +426,9 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
           return;
         }
 
+        console.error(err);
+        await fetchData();
+        if (desmontadoRef.current) return;
         const msgServidor =
           err?.code === "ECONNABORTED"
             ? "O servidor demorou para responder ao encerrar o ponto. Tente novamente."
@@ -608,77 +437,98 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
       } finally {
         limparColdStartTimer();
         if (!desmontadoRef.current) {
-          setProcessandoAcao(false);
+          setEncerrandoProprioPonto(false);
           setEtapaAcao("");
         }
       }
     },
-    [
-      agendarAvisoColdStart,
-      fetchEstadoUsuario,
-      limparColdStartTimer,
-      membroAberto?.Email,
-      perfilMembro?.Email,
-      minimoPontoMinutos,
-      mostrarAlerta,
-      onPontoAlterado,
-      processandoAcao,
-      usuarioAtivoId,
-    ]
+    [agendarAvisoColdStart, fetchData, limparColdStartTimer, minimoPontoMinutos, mostrarAlerta, notificarSaida]
   );
 
-  async function handleFecharPonto() {
+  async function handleFecharMeuPonto(event) {
+    event.preventDefault();
     const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
-    if (!idAlvo || !pontoAberto || processandoAcao) return;
+    if (!idAlvo || !proprioPontoAberto || encerrandoProprioPonto) return;
+
+    const membroAtivo = userData.find((m) => String(m.Id) === String(idAlvo));
+    const emailAlvo = membroAtivo?.Email ? String(membroAtivo.Email).trim().toLowerCase() : "";
 
     fecharAlerta();
-    setProcessandoAcao(true);
+
+    if (!navigator.geolocation) {
+      mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
+      return;
+    }
+
+    setEncerrandoProprioPonto(true);
     setEtapaAcao("gps");
 
     try {
-      const { accuracy, coords } = await verificarLocalizacaoSede("fechar o ponto");
+      const position = await obterPosicaoComFallback();
       if (desmontadoRef.current) return;
+      const { latitude, longitude, accuracy } = position.coords;
+      const validacaoLocal = avaliarLocalizacaoPermitida(
+        latitude,
+        longitude,
+        locaisPermitidos
+      );
 
-      const segundosDecorridos = calcularSegundosDesdeEntrada(membroAberto?.Entrada);
+      if (!validacaoLocal.permitido) {
+        const detalhePrecisao =
+          typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
+            ? ` (margem estimada do GPS: ±${Math.round(accuracy)}m)`
+            : "";
+        const distTexto =
+          typeof validacaoLocal.distancia === "number"
+            ? `${Math.round(validacaoLocal.distancia)}m do local mais próximo`
+            : "fora da área permitida";
+        mostrarAlerta(
+          "warning",
+          `É necessário estar na sede para fechar o ponto (${distTexto}${detalhePrecisao}).`
+        );
+        setEncerrandoProprioPonto(false);
+        setEtapaAcao("");
+        return;
+      }
+
+      const segundosDecorridos = calcularSegundosDesdeEntrada(membroAtivo?.Entrada);
       if (
         minimoPontoSegundos > 0 &&
         segundosDecorridos !== null &&
         segundosDecorridos < minimoPontoSegundos
       ) {
-        setProcessandoAcao(false);
+        setEncerrandoProprioPonto(false);
         setEtapaAcao("");
         setDialogMinimo({
           open: true,
+          idAlvo,
+          emailAlvo,
           accuracy,
-          coords,
+          coords: { latitude, longitude },
           segundosDecorridos,
           minimoMinutos: minimoPontoMinutos,
         });
         return;
       }
 
-      setProcessandoAcao(false);
-      setEtapaAcao("");
-      await enviarFechamentoParaApi({
-        descartarHoras: false,
+      await enviarSaidaParaApi({
+        idAlvo,
+        emailAlvo,
         accuracy,
-        coords,
+        coords: { latitude, longitude },
+        descartarHoras: false,
         minimoAplicado: minimoPontoMinutos,
       });
     } catch (err) {
       limparColdStartTimer();
       if (desmontadoRef.current) return;
-
-      if (err?.tipo === "NO_GEO") {
-        mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
-      } else if (err?.tipo === "FORA_DA_SEDE") {
-        mostrarAlerta("warning", err.mensagem);
-      } else if (err && typeof err.code === "number") {
-        mostrarAlerta("error", obterMensagemErroGeolocalizacao(err, "fechar o ponto"));
+      if (err && typeof err.code === "number") {
+        mostrarAlerta("error", obterMensagemErroGeolocalizacao(err));
       } else {
+        console.error(err);
         mostrarAlerta("error", "Erro ao verificar localização para fechar o ponto.");
       }
-      setProcessandoAcao(false);
+      setEncerrandoProprioPonto(false);
       setEtapaAcao("");
     }
   }
@@ -688,30 +538,30 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
     setDialogMinimo((prev) => ({ ...prev, open: false }));
     mostrarAlerta(
       "info",
-      `Ponto mantido em aberto. Complete ao menos ${minsDialog} minuto(s) para contabilizar as horas.`
+      `Ponto mantido em aberto. Complete ao menos ${minsDialog} minuto(s) para contabilizar as horas (${resumoExpediente}).`
     );
   }
 
   async function handleConfirmarFecharSemHoras() {
     const dadosDialog = { ...dialogMinimo };
     setDialogMinimo((prev) => ({ ...prev, open: false }));
-    await enviarFechamentoParaApi({
-      descartarHoras: true,
+    if (!dadosDialog.idAlvo) return;
+
+    await enviarSaidaParaApi({
+      idAlvo: dadosDialog.idAlvo,
+      emailAlvo: dadosDialog.emailAlvo,
       accuracy: dadosDialog.accuracy,
       coords: dadosDialog.coords,
+      descartarHoras: true,
       minimoAplicado: dadosDialog.minimoMinutos ?? minimoPontoMinutos,
     });
   }
 
-  const rotuloBotao = !processandoAcao
-    ? pontoAberto
-      ? "Fechar ponto"
-      : "Abrir ponto"
+  const rotuloBotaoProprioPonto = !encerrandoProprioPonto
+    ? "Fechar meu ponto"
     : etapaAcao === "gps"
       ? "Localizando..."
-      : pontoAberto
-        ? "Fechando ponto..."
-        : "Abrindo ponto...";
+      : "Fechando ponto...";
 
   const minimoDialogMinutos = dialogMinimo.minimoMinutos ?? minimoPontoMinutos;
   const minimoDialogSegundos = minimoDialogMinutos * 60;
@@ -754,7 +604,7 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
               variant="contained"
               color="secondary"
               fullWidth
-              disabled={processandoAcao}
+              disabled={encerrandoProprioPonto}
               onClick={handleConfirmarFecharSemHoras}
               sx={{ fontWeight: 700 }}
             >
@@ -765,7 +615,7 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
               variant="outlined"
               color="primary"
               fullWidth
-              disabled={processandoAcao}
+              disabled={encerrandoProprioPonto}
               onClick={handleContinuarPontoAberto}
               sx={{ fontWeight: 700 }}
             >
@@ -774,10 +624,28 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
           </DialogActions>
         </Dialog>
 
-        {carregando && !membroAberto && !perfilMembro ? (
+        {carregando && userData.length === 0 ? (
           <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
             <CircularProgress size={28} color="primary" />
           </Box>
+        ) : userData.length === 0 ? (
+          <Card
+            sx={{
+              width: "100%",
+              maxWidth: { xs: "100%", sm: 340 },
+              mx: "auto",
+              py: 3.5,
+              px: 2,
+              textAlign: "center",
+              borderRadius: "12px",
+              boxShadow:
+                "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
+            }}
+          >
+            <Typography variant="body2" color="text.secondary">
+              Nenhum membro com ponto aberto no momento.
+            </Typography>
+          </Card>
         ) : (
           <Box
             sx={{
@@ -788,129 +656,125 @@ function CardPresenca({ atualizacaoKey = 0, onPontoAlterado }) {
               pb: 1,
             }}
           >
-            <Card
-              sx={{
-                width: "100%",
-                maxWidth: { xs: "100%", sm: 340 },
-                borderRadius: "12px",
-                boxShadow:
-                  "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
-              }}
-            >
-              <Box
+            {userData.map((user, index) => (
+              <Card
+                key={`${user.Id ?? "ponto"}-${index}`}
                 sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1.5,
-                  p: 1.5,
+                  width: "100%",
+                  maxWidth: { xs: "100%", sm: 340 },
+                  borderRadius: "12px",
+                  boxShadow:
+                    "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
                 }}
               >
-                <Avatar
-                  src=""
+                <Box
                   sx={{
-                    borderRadius: 2.5,
-                    width: 44,
-                    height: 44,
-                    bgcolor: pontoAberto ? "primary.main" : "#4d4b5f",
-                    color: "#fff",
-                    fontWeight: 700,
-                    fontSize: "0.95rem",
-                    flexShrink: 0,
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 1.5,
+                    p: 1.5,
                   }}
                 >
-                  {obterIniciais(nomeExibido)}
-                </Avatar>
-                <Box sx={{ minWidth: 0, flex: 1 }}>
-                  <Typography
-                    variant="subtitle2"
-                    fontWeight={700}
-                    color="#4d4b5f"
-                    noWrap
-                    title={nomeExibido}
-                  >
-                    {nomeExibido}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    color="#696c6f"
-                    display="block"
-                    noWrap
-                    title={cargoExibido || (pontoAberto ? "Ponto aberto" : "Ponto fechado")}
-                  >
-                    {cargoExibido ||
-                      (pontoAberto
-                        ? "Ponto aberto na sede"
-                        : `Ponto fechado • Mínimo: ${minimoPontoMinutos} min`)}
-                  </Typography>
-                </Box>
-              </Box>
-
-              <Divider />
-
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  px: 1.5,
-                  py: 1.25,
-                }}
-              >
-                <Box sx={{ width: "100%", textAlign: "center" }}>
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
-                  >
-                    {pontoAberto ? "Horas em aberto" : "Status atual"}
-                  </Typography>
-                  <Box
+                  <Avatar
+                    src=""
                     sx={{
-                      fontSize: { xs: "0.95rem", sm: "1rem" },
+                      borderRadius: 2.5,
+                      width: 44,
+                      height: 44,
+                      bgcolor: "primary.main",
+                      color: "#fff",
                       fontWeight: 700,
-                      color: "#222",
-                      mt: 0.25,
-                      "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
-                        fontSize: "inherit",
-                        fontWeight: "inherit",
-                        margin: 0,
-                      },
+                      fontSize: "0.95rem",
+                      flexShrink: 0,
                     }}
                   >
-                    {pontoAberto ? (
-                      <Relogio horas={membroAberto.horas} Entrada={membroAberto.Entrada} />
-                    ) : (
-                      `Pronto para abrir (mín. ${minimoPontoMinutos} min)`
-                    )}
+                    {obterIniciais(user.Nome)}
+                  </Avatar>
+                  <Box sx={{ minWidth: 0, flex: 1 }}>
+                    <Typography
+                      variant="subtitle2"
+                      fontWeight={700}
+                      color="#4d4b5f"
+                      noWrap
+                      title={user.Nome}
+                    >
+                      {user.Nome}
+                    </Typography>
+                    <Typography
+                      variant="caption"
+                      color="#696c6f"
+                      display="block"
+                      noWrap
+                      title={user.Cargo}
+                    >
+                      {user.Cargo}
+                    </Typography>
                   </Box>
                 </Box>
-              </Box>
-            </Card>
 
-            <Box
-              sx={{
-                width: "100%",
-                maxWidth: { xs: "100%", sm: 340 },
-              }}
-            >
-              <Button
-                type="button"
-                color={pontoAberto ? "secondary" : "primary"}
-                variant="contained"
-                fullWidth
-                disabled={processandoAcao || carregando || !usuarioAtivoId}
-                onClick={pontoAberto ? handleFecharPonto : handleAbrirPonto}
+                <Divider />
+
+                <Box
+                  sx={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    px: 1.5,
+                    py: 1.25,
+                  }}
+                >
+                  <Box sx={{ width: "100%", textAlign: "center" }}>
+                    <Typography
+                      variant="caption"
+                      color="text.secondary"
+                      sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
+                    >
+                      Horas em aberto
+                    </Typography>
+                    <Box
+                      sx={{
+                        fontSize: { xs: "0.95rem", sm: "1rem" },
+                        fontWeight: 700,
+                        color: "#222",
+                        mt: 0.25,
+                        "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
+                          fontSize: "inherit",
+                          fontWeight: "inherit",
+                          margin: 0,
+                        },
+                      }}
+                    >
+                      <Relogio horas={user.horas} Entrada={user.Entrada} />
+                    </Box>
+                  </Box>
+                </Box>
+              </Card>
+            ))}
+
+            {proprioPontoAberto && (
+              <Box
                 sx={{
-                  fontWeight: 700,
-                  py: 1.25,
-                  boxShadow: pontoAberto
-                    ? "0 4px 12px rgba(219, 86, 43, 0.35)"
-                    : "0 4px 12px rgba(255, 165, 0, 0.35)",
+                  width: "100%",
+                  maxWidth: { xs: "100%", sm: 340 },
                 }}
               >
-                {rotuloBotao}
-              </Button>
-            </Box>
+                <Button
+                  type="button"
+                  color="primary"
+                  variant="contained"
+                  fullWidth
+                  disabled={encerrandoProprioPonto}
+                  onClick={handleFecharMeuPonto}
+                  sx={{
+                    fontWeight: 700,
+                    py: 1.25,
+                    boxShadow: "0 4px 12px rgba(255, 165, 0, 0.35)",
+                  }}
+                >
+                  {rotuloBotaoProprioPonto}
+                </Button>
+              </Box>
+            )}
           </Box>
         )}
       </Box>
