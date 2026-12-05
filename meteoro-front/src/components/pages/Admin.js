@@ -29,6 +29,7 @@ import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import EditOutlinedIcon from "@mui/icons-material/EditOutlined";
 import SearchIcon from "@mui/icons-material/Search";
 import ClearIcon from "@mui/icons-material/Clear";
+import MyLocationIcon from "@mui/icons-material/MyLocation";
 import { ThemeProvider, createTheme } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 import axios from "axios";
@@ -136,6 +137,7 @@ function obterSegundaFeiraAtualBrasilia() {
 function Admin() {
   const navigate = useNavigate();
   const formUsuarioRef = useRef(null);
+  const formLocalRef = useRef(null);
   const coldStartTimerRef = useRef(null);
 
   const [usuarioId, setUsuarioId] = useState(() => obterUsuarioAtivoSessao());
@@ -148,10 +150,21 @@ function Admin() {
   const [usuariosLista, setUsuariosLista] = useState([]);
   const [semanasConfiguradas, setSemanasConfiguradas] = useState([]);
   const [periodosFerias, setPeriodosFerias] = useState([]);
+  const [locaisPermitidos, setLocaisPermitidos] = useState([]);
 
   const [tempoMinimoMinutos, setTempoMinimoMinutos] = useState("30");
   const [tempoMinimoAtivo, setTempoMinimoAtivo] = useState(30);
   const [salvandoMinimoPonto, setSalvandoMinimoPonto] = useState(false);
+
+  const [editandoLocalId, setEditandoLocalId] = useState(null);
+  const [nomeLocalForm, setNomeLocalForm] = useState("");
+  const [latLocalForm, setLatLocalForm] = useState("");
+  const [lngLocalForm, setLngLocalForm] = useState("");
+  const [raioLocalForm, setRaioLocalForm] = useState("150");
+  const [ativoLocalForm, setAtivoLocalForm] = useState(true);
+  const [salvandoLocal, setSalvandoLocal] = useState(false);
+  const [excluindoLocalId, setExcluindoLocalId] = useState(null);
+  const [capturandoGpsLocal, setCapturandoGpsLocal] = useState(false);
 
   const [buscaUsuario, setBuscaUsuario] = useState("");
   const [buscaPonto, setBuscaPonto] = useState("");
@@ -259,6 +272,15 @@ function Admin() {
     setPrimeiroLoginForm(true);
   };
 
+  const limparFormularioLocal = () => {
+    setEditandoLocalId(null);
+    setNomeLocalForm("");
+    setLatLocalForm("");
+    setLngLocalForm("");
+    setRaioLocalForm("150");
+    setAtivoLocalForm(true);
+  };
+
   const tratarErroAdmin = useCallback(
     (err, mensagemPadrao) => {
       const status = err?.response?.status;
@@ -298,6 +320,37 @@ function Admin() {
     formUsuarioRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  const iniciarEdicaoLocal = (local) => {
+    setEditandoLocalId(local.Id);
+    setNomeLocalForm(local.Nome || "");
+    setLatLocalForm(local.Latitude !== undefined && local.Latitude !== null ? String(local.Latitude) : "");
+    setLngLocalForm(local.Longitude !== undefined && local.Longitude !== null ? String(local.Longitude) : "");
+    setRaioLocalForm(local.RaioMetros !== undefined && local.RaioMetros !== null ? String(local.RaioMetros) : "150");
+    setAtivoLocalForm(Number(local.Ativo) === 1);
+    formLocalRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const handleCapturarGpsLocal = () => {
+    if (!navigator.geolocation) {
+      mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
+      return;
+    }
+    setCapturandoGpsLocal(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLatLocalForm(String(Number(pos.coords.latitude.toFixed(7))));
+        setLngLocalForm(String(Number(pos.coords.longitude.toFixed(7))));
+        setCapturandoGpsLocal(false);
+        mostrarAlerta("info", "Coordenadas atuais preenchidas. Revise o nome e o raio antes de salvar.");
+      },
+      (err) => {
+        setCapturandoGpsLocal(false);
+        mostrarAlerta("error", err?.message || "Não foi possível obter sua localização atual.");
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+
   const carregarDadosAdmin = useCallback(
     async (preservarAlerta = false) => {
       if (!idAdminSessao || zerandoHoras) return;
@@ -314,12 +367,13 @@ function Admin() {
           usuarioId: idAdminSessao,
         };
 
-        const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo] = await Promise.all([
+        const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo, resLocais] = await Promise.all([
           axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
           axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
           axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
           axios.post(`${API_URL}/admin/usuarios/listar`, payloadAdmin, { timeout: 15000 }),
           axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }).catch(() => null),
+          axios.post(`${API_URL}/admin/locais/listar`, payloadAdmin, { timeout: 15000 }).catch(() => null),
         ]);
 
         limparColdStartTimer();
@@ -341,6 +395,7 @@ function Admin() {
         setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
         setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
         setUsuariosLista(listaUsuarios);
+        setLocaisPermitidos(Array.isArray(resLocais?.data?.locais) ? resLocais.data.locais : []);
 
         const minimoRecebido = Number(
           resMinimo?.data?.tempoMinimoMinutos ?? resConfigs.data?.tempoMinimoMinutos
@@ -377,6 +432,100 @@ function Admin() {
       carregarDadosAdmin();
     }
   }, [idAdminSessao, carregarDadosAdmin]);
+
+  const handleSalvarLocal = async (e) => {
+    e.preventDefault();
+    if (salvandoLocal || !idAdminSessao) return;
+
+    const nomeLimpo = nomeLocalForm.trim();
+    const latNum = Number(String(latLocalForm).replace(",", "."));
+    const lngNum = Number(String(lngLocalForm).replace(",", "."));
+    const raioNum = Number(raioLocalForm);
+
+    if (!nomeLimpo) {
+      mostrarAlerta("warning", "Informe o nome do local.");
+      return;
+    }
+    if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
+      mostrarAlerta("warning", "Latitude inválida. Informe um número entre -90 e 90.");
+      return;
+    }
+    if (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) {
+      mostrarAlerta("warning", "Longitude inválida. Informe um número entre -180 e 180.");
+      return;
+    }
+    if (!Number.isInteger(raioNum) || raioNum < 10 || raioNum > 10000) {
+      mostrarAlerta("warning", "Raio inválido. Informe um número inteiro em metros (10 a 10000).");
+      return;
+    }
+
+    setSalvandoLocal(true);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const endpoint = editandoLocalId ? "/admin/locais/editar" : "/admin/locais/criar";
+      const payload = {
+        adminUsuarioId: idAdminSessao,
+        localId: editandoLocalId ? Number(editandoLocalId) : undefined,
+        nome: nomeLimpo,
+        latitude: latNum,
+        longitude: lngNum,
+        raioMetros: raioNum,
+        ativo: ativoLocalForm ? 1 : 0,
+      };
+
+      const res = await axios.post(`${API_URL}${endpoint}`, payload, { timeout: 15000 });
+      limparColdStartTimer();
+      mostrarAlerta("success", res.data?.message || "Coordenada salva com sucesso.");
+      limparFormularioLocal();
+      await carregarDadosAdmin(true);
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao salvar local:", err);
+      tratarErroAdmin(err, "Erro ao salvar coordenada.");
+    } finally {
+      limparColdStartTimer();
+      setSalvandoLocal(false);
+    }
+  };
+
+  const handleExcluirLocal = async (local) => {
+    if (!local?.Id || excluindoLocalId || !idAdminSessao) return;
+
+    const confirmado = window.confirm(
+      `Tem certeza que deseja excluir o local "${local.Nome}" (${local.Latitude}, ${local.Longitude})?`
+    );
+    if (!confirmado) return;
+
+    setExcluindoLocalId(local.Id);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const res = await axios.post(
+        `${API_URL}/admin/locais/excluir`,
+        {
+          adminUsuarioId: idAdminSessao,
+          localId: Number(local.Id),
+        },
+        { timeout: 15000 }
+      );
+      limparColdStartTimer();
+      mostrarAlerta("success", res.data?.message || "Coordenada excluída com sucesso.");
+      if (Number(editandoLocalId) === Number(local.Id)) {
+        limparFormularioLocal();
+      }
+      await carregarDadosAdmin(true);
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao excluir local:", err);
+      tratarErroAdmin(err, "Erro ao excluir coordenada.");
+    } finally {
+      limparColdStartTimer();
+      setExcluindoLocalId(null);
+    }
+  };
 
   const handleSalvarMinimoPonto = async (e) => {
     e.preventDefault();
@@ -792,6 +941,7 @@ function Admin() {
   }, [registrosDia, buscaPonto, filtroStatusPonto]);
 
   const pontosAbertos = registrosDia.filter((r) => !r.Saida);
+  const locaisAtivosCount = locaisPermitidos.filter((l) => Number(l.Ativo) === 1).length;
   const bloqueadoHoras = salvandoHoras || zerandoHoras;
   const bloqueadoPainel = carregandoResumo || zerandoHoras;
   const acessoAdminPermitido = checkPermissoes("/admin", { isAdmin: ehAdminSessao ? 1 : 0 });
@@ -841,7 +991,7 @@ function Admin() {
                 {nomeAdmin ? `Administração — ${nomeAdmin}` : "Administração - Meteoro"}
               </Typography>
               <Typography variant="body2" color="text.secondary">
-                Usuários, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
+                Usuários, locais e coordenadas de GPS, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
               </Typography>
             </Box>
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
@@ -868,6 +1018,278 @@ function Admin() {
 
           {!semPermissaoAdmin && acessoAdminPermitido && (
             <>
+              {/* Gerenciamento de Coordenadas e Locais Aceitos */}
+              <Paper ref={formLocalRef} elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: { xs: "column", sm: "row" },
+                    justifyContent: "space-between",
+                    alignItems: { xs: "flex-start", sm: "center" },
+                    gap: 1,
+                    mb: 1,
+                  }}
+                >
+                  <Typography variant="h6" fontWeight={600}>
+                    {editandoLocalId
+                      ? `Editar Local Aceito (ID #${editandoLocalId})`
+                      : "Locais e Coordenadas Aceitas para o Ponto"}
+                  </Typography>
+                  <Chip
+                    label={`${locaisAtivosCount} ativo(s) / ${locaisPermitidos.length} cadastrado(s)`}
+                    color={locaisAtivosCount > 0 ? "success" : "warning"}
+                    size="small"
+                  />
+                </Box>
+                <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                  Cadastre, edite ou exclua locais aceitos. O membro poderá abrir ou fechar o ponto se estiver dentro do raio de <strong>qualquer local ativo</strong>.
+                </Typography>
+
+                <Box component="form" onSubmit={handleSalvarLocal}>
+                  <Grid container spacing={2} alignItems="center">
+                    <Grid item xs={12} sm={6} md={4}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Nome do Local"
+                        placeholder="Ex.: Sede CEFET-MG, Sala de Reunião..."
+                        value={nomeLocalForm}
+                        disabled={salvandoLocal}
+                        onChange={(e) => setNomeLocalForm(e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Latitude"
+                        placeholder="-21.5330000"
+                        value={latLocalForm}
+                        disabled={salvandoLocal}
+                        onChange={(e) => setLatLocalForm(e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={3}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        label="Longitude"
+                        placeholder="-42.6350000"
+                        value={lngLocalForm}
+                        disabled={salvandoLocal}
+                        onChange={(e) => setLngLocalForm(e.target.value)}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={2}>
+                      <TextField
+                        fullWidth
+                        size="small"
+                        type="number"
+                        label="Raio (m)"
+                        value={raioLocalForm}
+                        disabled={salvandoLocal}
+                        onChange={(e) => setRaioLocalForm(e.target.value)}
+                        inputProps={{ min: 10, max: 10000, step: 5 }}
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={3}>
+                      <FormControlLabel
+                        control={
+                          <Checkbox
+                            checked={ativoLocalForm}
+                            disabled={salvandoLocal}
+                            onChange={(e) => setAtivoLocalForm(e.target.checked)}
+                          />
+                        }
+                        label="Local ativo para ponto"
+                      />
+                    </Grid>
+                    <Grid item xs={12} sm={6} md={4}>
+                      <Button
+                        type="button"
+                        variant="outlined"
+                        color="primary"
+                        startIcon={<MyLocationIcon fontSize="small" />}
+                        disabled={salvandoLocal || capturandoGpsLocal}
+                        onClick={handleCapturarGpsLocal}
+                        fullWidth
+                      >
+                        {capturandoGpsLocal ? "Obtendo GPS..." : "Usar minha localização atual"}
+                      </Button>
+                    </Grid>
+                    <Grid item xs={12} md={5}>
+                      <Stack
+                        direction={{ xs: "column", sm: "row" }}
+                        spacing={1}
+                        justifyContent={{ xs: "stretch", md: "flex-end" }}
+                      >
+                        {editandoLocalId && (
+                          <Button
+                            type="button"
+                            variant="outlined"
+                            color="inherit"
+                            disabled={salvandoLocal}
+                            onClick={limparFormularioLocal}
+                            fullWidth
+                          >
+                            Cancelar
+                          </Button>
+                        )}
+                        <Button
+                          type="submit"
+                          variant="contained"
+                          color="primary"
+                          disabled={salvandoLocal}
+                          fullWidth
+                        >
+                          {salvandoLocal
+                            ? "Salvando..."
+                            : editandoLocalId
+                            ? "Salvar Coordenada"
+                            : "Adicionar Coordenada"}
+                        </Button>
+                      </Stack>
+                    </Grid>
+                  </Grid>
+                </Box>
+
+                <Divider sx={{ my: 2.5 }} />
+
+                {/* Cards no mobile */}
+                <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                  {locaisPermitidos.length === 0 ? (
+                    <Paper variant="outlined" sx={{ p: 2, textAlign: "center" }}>
+                      <Typography variant="body2" color="text.secondary">
+                        Nenhuma coordenada cadastrada.
+                      </Typography>
+                    </Paper>
+                  ) : (
+                    locaisPermitidos.map((local) => {
+                      const ativo = Number(local.Ativo) === 1;
+                      const podeAlterar = Number(local.Id) > 0;
+                      return (
+                        <Paper key={local.Id} variant="outlined" sx={{ p: 2 }}>
+                          <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
+                            <Box>
+                              <Typography variant="subtitle2" fontWeight={700}>
+                                {local.Nome}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                Lat: {local.Latitude} · Lng: {local.Longitude} · Raio: <strong>{local.RaioMetros}m</strong>
+                              </Typography>
+                            </Box>
+                            <Chip
+                              label={ativo ? "Ativo" : "Inativo"}
+                              color={ativo ? "success" : "default"}
+                              size="small"
+                            />
+                          </Box>
+                          {podeAlterar && (
+                            <Stack direction="row" spacing={1} sx={{ mt: 1.5 }}>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="primary"
+                                startIcon={<EditOutlinedIcon fontSize="small" />}
+                                disabled={salvandoLocal || excluindoLocalId === local.Id}
+                                onClick={() => iniciarEdicaoLocal(local)}
+                                fullWidth
+                              >
+                                Editar
+                              </Button>
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                color="error"
+                                startIcon={<DeleteOutlineIcon fontSize="small" />}
+                                disabled={salvandoLocal || excluindoLocalId === local.Id}
+                                onClick={() => handleExcluirLocal(local)}
+                                fullWidth
+                              >
+                                Excluir
+                              </Button>
+                            </Stack>
+                          )}
+                        </Paper>
+                      );
+                    })
+                  )}
+                </Stack>
+
+                {/* Tabela no desktop */}
+                <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell><strong>Local</strong></TableCell>
+                        <TableCell><strong>Latitude</strong></TableCell>
+                        <TableCell><strong>Longitude</strong></TableCell>
+                        <TableCell><strong>Raio</strong></TableCell>
+                        <TableCell><strong>Status</strong></TableCell>
+                        <TableCell align="right"><strong>Ações</strong></TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {locaisPermitidos.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={6} align="center" sx={{ py: 2.5 }}>
+                            Nenhuma coordenada cadastrada.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        locaisPermitidos.map((local) => {
+                          const ativo = Number(local.Ativo) === 1;
+                          const podeAlterar = Number(local.Id) > 0;
+                          return (
+                            <TableRow key={local.Id}>
+                              <TableCell>{local.Nome}</TableCell>
+                              <TableCell>{local.Latitude}</TableCell>
+                              <TableCell>{local.Longitude}</TableCell>
+                              <TableCell>{local.RaioMetros} m</TableCell>
+                              <TableCell>
+                                <Chip
+                                  label={ativo ? "Ativo" : "Inativo"}
+                                  color={ativo ? "success" : "default"}
+                                  size="small"
+                                />
+                              </TableCell>
+                              <TableCell align="right">
+                                {podeAlterar ? (
+                                  <>
+                                    <IconButton
+                                      size="small"
+                                      color="primary"
+                                      disabled={salvandoLocal || excluindoLocalId === local.Id}
+                                      onClick={() => iniciarEdicaoLocal(local)}
+                                      title="Editar coordenada"
+                                    >
+                                      <EditOutlinedIcon fontSize="small" />
+                                    </IconButton>
+                                    <IconButton
+                                      size="small"
+                                      color="error"
+                                      disabled={salvandoLocal || excluindoLocalId === local.Id}
+                                      onClick={() => handleExcluirLocal(local)}
+                                      title="Excluir coordenada"
+                                    >
+                                      <DeleteOutlineIcon fontSize="small" />
+                                    </IconButton>
+                                  </>
+                                ) : (
+                                  <Typography variant="caption" color="text.secondary">
+                                    Padrão
+                                  </Typography>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Paper>
+
               {/* Controle de Tempo Mínimo de Ponto */}
               <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
                 <Box

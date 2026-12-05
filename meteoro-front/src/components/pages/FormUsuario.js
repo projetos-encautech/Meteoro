@@ -25,10 +25,17 @@ import {
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 
-// Coordenadas da sede (CEFET-MG Leopoldina), raio permitido e fallback do tempo mínimo de ponto
-const SEDE_LAT = -21.533;
-const SEDE_LNG = -42.635;
-const RAIO_PERMITIDO_METROS = 150;
+// Fallback da sede (CEFET-MG Leopoldina) caso a API de locais ainda não responda
+const LOCAIS_PADRAO = [
+  {
+    Id: 0,
+    Nome: "Sede Principal",
+    Latitude: -21.533,
+    Longitude: -42.635,
+    RaioMetros: 150,
+    Ativo: 1,
+  },
+];
 const ALERTA_PRECISAO_METROS = 80;
 const COLD_START_DELAY_MS = 3500;
 const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
@@ -55,6 +62,39 @@ function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
   return R * c;
+}
+
+function avaliarLocaisUsuario(latitude, longitude, locais = LOCAIS_PADRAO) {
+  const lista = Array.isArray(locais) && locais.length > 0 ? locais : LOCAIS_PADRAO;
+  let menorDistancia = Infinity;
+  let localMaisProximo = lista[0];
+
+  for (const local of lista) {
+    const raio = Number(local.RaioMetros) > 0 ? Number(local.RaioMetros) : 150;
+    const dist = calcularDistanciaMetros(
+      latitude,
+      longitude,
+      Number(local.Latitude),
+      Number(local.Longitude)
+    );
+    if (dist < menorDistancia) {
+      menorDistancia = dist;
+      localMaisProximo = local;
+    }
+    if (dist <= raio) {
+      return {
+        permitido: true,
+        local,
+        distancia: Math.round(dist),
+      };
+    }
+  }
+
+  return {
+    permitido: false,
+    localMaisProximo,
+    distancia: Number.isFinite(menorDistancia) ? Math.round(menorDistancia) : null,
+  };
 }
 
 function obterMensagemErroGeolocalizacao(error, acao = "registrar o ponto") {
@@ -144,6 +184,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
   const [perfilMembro, setPerfilMembro] = useState(null);
   const [membroAberto, setMembroAberto] = useState(null);
+  const [locaisPermitidos, setLocaisPermitidos] = useState(LOCAIS_PADRAO);
   const [minimoPontoMinutos, setMinimoPontoMinutos] = useState(TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
   const [carregando, setCarregando] = useState(true);
   const [processandoAcao, setProcessandoAcao] = useState(false);
@@ -152,6 +193,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   const [dialogMinimo, setDialogMinimo] = useState({
     open: false,
     accuracy: null,
+    coords: null,
     segundosDecorridos: 0,
     minimoMinutos: TEMPO_MINIMO_PONTO_MINUTOS_PADRAO,
   });
@@ -231,10 +273,11 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     }
 
     try {
-      const [resMembros, resRanking, resConfig] = await Promise.allSettled([
+      const [resMembros, resRanking, resConfig, resLocais] = await Promise.allSettled([
         axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 }),
         axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
         axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }),
+        axios.get(`${API_URL}/config-locais-ponto`, { timeout: 15000 }),
       ]);
 
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
@@ -261,6 +304,11 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
           )
         );
       }
+
+      if (resLocais.status === "fulfilled") {
+        const locaisApi = Array.isArray(resLocais.value.data?.locais) ? resLocais.value.data.locais : [];
+        setLocaisPermitidos(locaisApi);
+      }
     } catch (error) {
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
       console.error("Erro ao carregar estado do ponto:", error);
@@ -281,27 +329,37 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     }
     const position = await obterPosicaoComFallback();
     const { latitude, longitude, accuracy } = position.coords;
-    const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
+    const avaliacao = avaliarLocaisUsuario(latitude, longitude, locaisPermitidos);
 
     console.debug("[GEO_PONTO]", {
       acao: acaoDescricao,
       latitude,
       longitude,
       accuracy: typeof accuracy === "number" ? Math.round(accuracy) : null,
-      distancia: Math.round(distancia),
-      raioPermitido: RAIO_PERMITIDO_METROS,
+      permitido: avaliacao.permitido,
+      distancia: avaliacao.distancia,
+      local: avaliacao.local?.Nome || avaliacao.localMaisProximo?.Nome || null,
     });
 
-    if (distancia > RAIO_PERMITIDO_METROS) {
+    if (!avaliacao.permitido) {
       const margemGps =
         typeof accuracy === "number" ? ` (GPS ±${Math.round(accuracy)}m)` : "";
+      const refLocal = avaliacao.localMaisProximo?.Nome
+        ? ` mais próximo: ${avaliacao.localMaisProximo.Nome}`
+        : "";
+      const distTexto = avaliacao.distancia !== null ? ` — distância atual: ${avaliacao.distancia}m` : "";
       throw {
         tipo: "FORA_DA_SEDE",
-        mensagem: `É necessário estar na sede para ${acaoDescricao} (distância atual: ${Math.round(distancia)}m${margemGps}).`,
+        mensagem: `É necessário estar em um local autorizado para ${acaoDescricao}${distTexto}${refLocal}${margemGps}.`,
       };
     }
 
-    return { distancia, accuracy };
+    return {
+      distancia: avaliacao.distancia,
+      accuracy,
+      local: avaliacao.local,
+      coords: { latitude, longitude },
+    };
   }
 
   async function handleAbrirPonto() {
@@ -317,7 +375,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     setEtapaAcao("gps");
 
     try {
-      const { accuracy } = await verificarLocalizacaoSede("abrir o ponto");
+      const { accuracy, local, coords } = await verificarLocalizacaoSede("abrir o ponto");
       if (desmontadoRef.current) return;
 
       setEtapaAcao("api");
@@ -325,7 +383,11 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
 
       const res = await axios.post(
         `${API_URL}/marcar-presenca`,
-        { Id: Number(idAlvo) },
+        {
+          Id: Number(idAlvo),
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+        },
         { timeout: 15000 }
       );
       limparColdStartTimer();
@@ -340,8 +402,9 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
         typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
           ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
           : "";
+      const nomeLocalTexto = local?.Nome ? ` (${local.Nome})` : "";
 
-      mostrarAlerta("success", `Ponto aberto com sucesso!${avisoPrecisao}`);
+      mostrarAlerta("success", `Ponto aberto com sucesso${nomeLocalTexto}!${avisoPrecisao}`);
       await fetchEstadoUsuario();
       if (onPontoAlterado) onPontoAlterado("aberto");
     } catch (err) {
@@ -385,7 +448,12 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   }
 
   const enviarFechamentoParaApi = useCallback(
-    async ({ descartarHoras = false, accuracy = null, minimoAplicado = minimoPontoMinutos }) => {
+    async ({
+      descartarHoras = false,
+      accuracy = null,
+      coords = null,
+      minimoAplicado = minimoPontoMinutos,
+    }) => {
       const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
       if (!idAlvo || processandoAcao) return;
 
@@ -399,6 +467,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
           Id: Number(idAlvo),
           ...(emailMembro ? { email: String(emailMembro).trim().toLowerCase() } : {}),
           ...(descartarHoras ? { descartarHoras: true } : {}),
+          ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
         };
 
         const res = await axios.post(
@@ -448,6 +517,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
           setDialogMinimo({
             open: true,
             accuracy,
+            coords,
             segundosDecorridos: Math.max(0, minsServidor * 60 - 1),
             minimoMinutos: minsServidor,
           });
@@ -467,7 +537,18 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
         }
       }
     },
-    [agendarAvisoColdStart, fetchEstadoUsuario, limparColdStartTimer, membroAberto?.Email, perfilMembro?.Email, minimoPontoMinutos, mostrarAlerta, onPontoAlterado, processandoAcao, usuarioAtivoId]
+    [
+      agendarAvisoColdStart,
+      fetchEstadoUsuario,
+      limparColdStartTimer,
+      membroAberto?.Email,
+      perfilMembro?.Email,
+      minimoPontoMinutos,
+      mostrarAlerta,
+      onPontoAlterado,
+      processandoAcao,
+      usuarioAtivoId,
+    ]
   );
 
   async function handleFecharPonto() {
@@ -479,7 +560,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     setEtapaAcao("gps");
 
     try {
-      const { accuracy } = await verificarLocalizacaoSede("fechar o ponto");
+      const { accuracy, coords } = await verificarLocalizacaoSede("fechar o ponto");
       if (desmontadoRef.current) return;
 
       const segundosDecorridos = calcularSegundosDesdeEntrada(membroAberto?.Entrada);
@@ -493,6 +574,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
         setDialogMinimo({
           open: true,
           accuracy,
+          coords,
           segundosDecorridos,
           minimoMinutos: minimoPontoMinutos,
         });
@@ -504,6 +586,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
       await enviarFechamentoParaApi({
         descartarHoras: false,
         accuracy,
+        coords,
         minimoAplicado: minimoPontoMinutos,
       });
     } catch (err) {
@@ -539,6 +622,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     await enviarFechamentoParaApi({
       descartarHoras: true,
       accuracy: dadosDialog.accuracy,
+      coords: dadosDialog.coords,
       minimoAplicado: dadosDialog.minimoMinutos ?? minimoPontoMinutos,
     });
   }

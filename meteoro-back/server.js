@@ -55,6 +55,9 @@ const authLimiter = rateLimit({
 const PORT = process.env.PORT || 8081;
 const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
 const DEPARTAMENTO_PADRAO = 'Geral';
+const SEDE_LAT_PADRAO = -21.533;
+const SEDE_LNG_PADRAO = -42.635;
+const RAIO_PERMITIDO_METROS_PADRAO = 150;
 
 const BREVO_API_KEY = process.env.BREVO_API_KEY;
 const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
@@ -188,6 +191,108 @@ function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PA
     return num;
 }
 
+function normalizarCoordenada(valor, min, max) {
+    if (valor === null || valor === undefined || valor === '') return null;
+    const num = Number(valor);
+    if (!Number.isFinite(num) || num < min || num > max) return null;
+    return Number(num.toFixed(7));
+}
+
+function normalizarRaioMetros(valor, fallback = RAIO_PERMITIDO_METROS_PADRAO) {
+    const num = Number(valor);
+    if (!Number.isInteger(num) || num < 10 || num > 10000) return fallback;
+    return num;
+}
+
+function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
+    const R = 6371e3;
+    const phi1 = (lat1 * Math.PI) / 180;
+    const phi2 = (lat2 * Math.PI) / 180;
+    const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
+    const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
+
+    const a =
+        Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
+        Math.cos(phi1) * Math.cos(phi2) *
+        Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+
+    return R * c;
+}
+
+function obterLocaisPermitidosAtivos(callback) {
+    const sql = `
+        SELECT Id, Nome, Latitude, Longitude, RaioMetros, Ativo
+        FROM LocaisPermitidos
+        WHERE Ativo = 1
+        ORDER BY Id ASC
+    `;
+    db.query(sql, (err, rows) => {
+        if (err) {
+            if (err.code !== 'ER_NO_SUCH_TABLE') {
+                console.warn('Falha ao ler LocaisPermitidos, usando sede padrão:', err.code || err.message);
+            }
+            return callback(null, [{
+                Id: 0,
+                Nome: 'Sede Principal',
+                Latitude: SEDE_LAT_PADRAO,
+                Longitude: SEDE_LNG_PADRAO,
+                RaioMetros: RAIO_PERMITIDO_METROS_PADRAO,
+                Ativo: 1,
+            }]);
+        }
+
+        const locaisFormatados = (rows || []).map((r) => ({
+            Id: r.Id,
+            Nome: r.Nome,
+            Latitude: Number(r.Latitude),
+            Longitude: Number(r.Longitude),
+            RaioMetros: normalizarRaioMetros(r.RaioMetros, RAIO_PERMITIDO_METROS_PADRAO),
+            Ativo: Number(r.Ativo) === 1 ? 1 : 0,
+        }));
+
+        return callback(null, locaisFormatados);
+    });
+}
+
+function avaliarLocalizacaoContraLocais(latitude, longitude, locais = []) {
+    const latNum = Number(latitude);
+    const lngNum = Number(longitude);
+    if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
+        return { permitido: false, motivo: 'COORDENADAS_INVALIDAS' };
+    }
+
+    if (!Array.isArray(locais) || locais.length === 0) {
+        return { permitido: false, motivo: 'SEM_LOCAL_ATIVO', menorDistancia: null };
+    }
+
+    let menorDistancia = Infinity;
+    let localMaisProximo = null;
+
+    for (const local of locais) {
+        const raio = normalizarRaioMetros(local.RaioMetros, RAIO_PERMITIDO_METROS_PADRAO);
+        const dist = calcularDistanciaMetros(latNum, lngNum, Number(local.Latitude), Number(local.Longitude));
+        if (dist < menorDistancia) {
+            menorDistancia = dist;
+            localMaisProximo = { ...local, RaioMetros: raio };
+        }
+        if (dist <= raio) {
+            return {
+                permitido: true,
+                local: { ...local, RaioMetros: raio },
+                distancia: Math.round(dist),
+            };
+        }
+    }
+
+    return {
+        permitido: false,
+        motivo: 'FORA_DO_RAIO',
+        distancia: Number.isFinite(menorDistancia) ? Math.round(menorDistancia) : null,
+        localMaisProximo,
+    };
+}
+
 function obterTempoMinimoPontoSegundos(callback) {
     const sql = "SELECT valor FROM ConfiguracoesSistema WHERE chave = 'tempo_minimo_ponto_minutos' LIMIT 1";
     db.query(sql, (err, rows) => {
@@ -309,7 +414,7 @@ function obterIntervaloSemanaBrasilia(dataReferencia = new Date()) {
     });
 
     const dataBrasilia = new Date(`${map.year}-${map.month}-${map.day}T12:00:00Z`);
-    const diaSemana = dataBrasilia.getUTCDay(); // 0 = Dom, 1 = Seg ... 6 = Sab
+    const diaSemana = dataBrasilia.getUTCDay();
     const diffSegunda = diaSemana === 0 ? -6 : 1 - diaSemana;
 
     const segunda = new Date(dataBrasilia);
@@ -1197,6 +1302,25 @@ app.get('/config-minimo-ponto', (req, res) => {
     });
 });
 
+app.get('/config-locais-ponto', (req, res) => {
+    obterLocaisPermitidosAtivos((err, locais) => {
+        if (err) {
+            return res.status(500).json({ message: 'Erro ao consultar locais permitidos.' });
+        }
+        const primeiro = locais[0] || {
+            Latitude: SEDE_LAT_PADRAO,
+            Longitude: SEDE_LNG_PADRAO,
+            RaioMetros: RAIO_PERMITIDO_METROS_PADRAO,
+        };
+        return res.json({
+            locais,
+            sedeLat: Number(primeiro.Latitude),
+            sedeLng: Number(primeiro.Longitude),
+            raioPermitidoMetros: Number(primeiro.RaioMetros),
+        });
+    });
+});
+
 app.post('/esqueci-senha', emailLimiter, (req, res) => {
     const emailLimpo = normalizarEmail(req.body?.email);
     if (!emailLimpo) {
@@ -1386,6 +1510,8 @@ app.post('/marcar-presenca', authLimiter, async (req, res) => {
     const idSessao = parseIdPositivo(req.body?.Id);
     const emailNormalizado = normalizarEmail(req.body?.email);
     const senha = req.body?.senha;
+    const latInformada = normalizarCoordenada(req.body?.latitude, -90, 90);
+    const lngInformada = normalizarCoordenada(req.body?.longitude, -180, 180);
 
     if (!idSessao && (!emailNormalizado || !senha)) {
         return res.json('Informações incorretas');
@@ -1395,6 +1521,21 @@ app.post('/marcar-presenca', authLimiter, async (req, res) => {
         return res.status(403).json({
             message: 'Registro de ponto permitido apenas de segunda a sexta, das 07:00 às 19:00.',
         });
+    }
+
+    if (latInformada !== null && lngInformada !== null) {
+        const locaisAtivos = await new Promise((resolve) => {
+            obterLocaisPermitidosAtivos((_, lista) => resolve(lista || []));
+        });
+        const checkGeo = avaliarLocalizacaoContraLocais(latInformada, lngInformada, locaisAtivos);
+        if (!checkGeo.permitido) {
+            return res.status(403).json({
+                message:
+                    checkGeo.distancia !== null
+                        ? `É necessário estar em um local autorizado para abrir o ponto (distância atual: ${checkGeo.distancia}m).`
+                        : 'É necessário estar em um local autorizado para abrir o ponto.',
+            });
+        }
     }
 
     await new Promise((resolve) => limparPontosExpirados(resolve));
@@ -1484,6 +1625,8 @@ app.post('/marcar-saida', async (req, res) => {
     const temCampoEmail = Object.prototype.hasOwnProperty.call(req.body || {}, 'email');
     const emailInformado = normalizarEmail(req.body?.email);
     const descartarHoras = Boolean(req.body?.descartarHoras);
+    const latInformada = normalizarCoordenada(req.body?.latitude, -90, 90);
+    const lngInformada = normalizarCoordenada(req.body?.longitude, -180, 180);
 
     if (!idLimpo) {
         return res.json('Informações incorretas');
@@ -1491,6 +1634,21 @@ app.post('/marcar-saida', async (req, res) => {
 
     if (temCampoEmail && !emailInformado) {
         return res.json('Informações incorretas');
+    }
+
+    if (latInformada !== null && lngInformada !== null) {
+        const locaisAtivos = await new Promise((resolve) => {
+            obterLocaisPermitidosAtivos((_, lista) => resolve(lista || []));
+        });
+        const checkGeo = avaliarLocalizacaoContraLocais(latInformada, lngInformada, locaisAtivos);
+        if (!checkGeo.permitido) {
+            return res.status(403).json({
+                message:
+                    checkGeo.distancia !== null
+                        ? `É necessário estar em um local autorizado para fechar o ponto (distância atual: ${checkGeo.distancia}m).`
+                        : 'É necessário estar em um local autorizado para fechar o ponto.',
+            });
+        }
     }
 
     await new Promise((resolve) => limparPontosExpirados(resolve));
@@ -1669,6 +1827,182 @@ app.post('/admin/config-minimo-ponto', authLimiter, (req, res) => {
     });
 });
 
+app.post('/admin/locais/listar', authLimiter, (req, res) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const sql = `
+            SELECT Id, Nome, Latitude, Longitude, RaioMetros, Ativo
+            FROM LocaisPermitidos
+            ORDER BY Id ASC
+        `;
+
+        db.query(sql, (err, rows) => {
+            if (err) {
+                if (err.code === 'ER_NO_SUCH_TABLE') {
+                    return res.json({
+                        locais: [{
+                            Id: 0,
+                            Nome: 'Sede Principal (Padrão)',
+                            Latitude: SEDE_LAT_PADRAO,
+                            Longitude: SEDE_LNG_PADRAO,
+                            RaioMetros: RAIO_PERMITIDO_METROS_PADRAO,
+                            Ativo: 1,
+                        }],
+                    });
+                }
+                console.error('Erro ao listar locais permitidos:', err);
+                return res.status(500).json({ message: 'Erro ao buscar locais cadastrados.' });
+            }
+
+            const locais = (rows || []).map((r) => ({
+                Id: r.Id,
+                Nome: r.Nome,
+                Latitude: Number(r.Latitude),
+                Longitude: Number(r.Longitude),
+                RaioMetros: normalizarRaioMetros(r.RaioMetros, RAIO_PERMITIDO_METROS_PADRAO),
+                Ativo: Number(r.Ativo) === 1 ? 1 : 0,
+            }));
+
+            return res.json({ locais });
+        });
+    });
+});
+
+app.post('/admin/locais/criar', authLimiter, (req, res) => {
+    const { nome, latitude, longitude, raioMetros, ativo = 1 } = req.body || {};
+
+    const nomeLimpo = String(nome || '').trim();
+    const latNum = normalizarCoordenada(latitude, -90, 90);
+    const lngNum = normalizarCoordenada(longitude, -180, 180);
+    const raioNum = normalizarRaioMetros(raioMetros, RAIO_PERMITIDO_METROS_PADRAO);
+    const ativoFlag = Number(ativo) === 0 ? 0 : 1;
+
+    if (!nomeLimpo) {
+        return res.status(400).json({ message: 'Informe um nome para o local.' });
+    }
+    if (latNum === null || lngNum === null) {
+        return res.status(400).json({ message: 'Informe latitude (-90 a 90) e longitude (-180 a 180) válidas.' });
+    }
+
+    autenticarAdmin(req.body, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const sql = `
+            INSERT INTO LocaisPermitidos (Nome, Latitude, Longitude, RaioMetros, Ativo)
+            VALUES (?, ?, ?, ?, ?)
+        `;
+
+        db.query(sql, [nomeLimpo, latNum, lngNum, raioNum, ativoFlag], (err, result) => {
+            if (err) {
+                console.error('Erro ao cadastrar local:', err);
+                return res.status(500).json({ message: 'Erro ao cadastrar coordenada.' });
+            }
+            registrarAuditoriaAdmin(
+                admin,
+                'CRIAR_LOCAL_PONTO',
+                `id=${result.insertId}, nome=${nomeLimpo}, lat=${latNum}, lng=${lngNum}, raio=${raioNum}m, ativo=${ativoFlag}`
+            );
+            return res.status(201).json({
+                message: `Local "${nomeLimpo}" cadastrado com sucesso.`,
+                id: result.insertId,
+            });
+        });
+    });
+});
+
+app.post('/admin/locais/editar', authLimiter, (req, res) => {
+    const { localId, nome, latitude, longitude, raioMetros, ativo = 1 } = req.body || {};
+
+    const idLimpo = parseIdPositivo(localId);
+    const nomeLimpo = String(nome || '').trim();
+    const latNum = normalizarCoordenada(latitude, -90, 90);
+    const lngNum = normalizarCoordenada(longitude, -180, 180);
+    const raioNum = normalizarRaioMetros(raioMetros, RAIO_PERMITIDO_METROS_PADRAO);
+    const ativoFlag = Number(ativo) === 0 ? 0 : 1;
+
+    if (!idLimpo) {
+        return res.status(400).json({ message: 'Informe um ID válido do local.' });
+    }
+    if (!nomeLimpo) {
+        return res.status(400).json({ message: 'Informe um nome para o local.' });
+    }
+    if (latNum === null || lngNum === null) {
+        return res.status(400).json({ message: 'Informe latitude (-90 a 90) e longitude (-180 a 180) válidas.' });
+    }
+
+    autenticarAdmin(req.body, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const sql = `
+            UPDATE LocaisPermitidos
+            SET Nome = ?, Latitude = ?, Longitude = ?, RaioMetros = ?, Ativo = ?
+            WHERE Id = ?
+        `;
+
+        db.query(sql, [nomeLimpo, latNum, lngNum, raioNum, ativoFlag, idLimpo], (err, result) => {
+            if (err) {
+                console.error('Erro ao editar local:', err);
+                return res.status(500).json({ message: 'Erro ao atualizar coordenada.' });
+            }
+            if (!result || result.affectedRows === 0) {
+                return res.status(404).json({ message: 'Local não encontrado.' });
+            }
+            registrarAuditoriaAdmin(
+                admin,
+                'EDITAR_LOCAL_PONTO',
+                `id=${idLimpo}, nome=${nomeLimpo}, lat=${latNum}, lng=${lngNum}, raio=${raioNum}m, ativo=${ativoFlag}`
+            );
+            return res.json({ message: `Local "${nomeLimpo}" atualizado com sucesso.` });
+        });
+    });
+});
+
+app.post('/admin/locais/excluir', authLimiter, (req, res) => {
+    const { localId } = req.body || {};
+    const idLimpo = parseIdPositivo(localId);
+
+    if (!idLimpo) {
+        return res.status(400).json({ message: 'Informe um ID válido do local para exclusão.' });
+    }
+
+    autenticarAdmin(req.body, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        db.query('DELETE FROM LocaisPermitidos WHERE Id = ?', [idLimpo], (err, result) => {
+            if (err) {
+                console.error('Erro ao excluir local:', err);
+                return res.status(500).json({ message: 'Erro ao excluir coordenada.' });
+            }
+            if (!result || result.affectedRows === 0) {
+                return res.status(404).json({ message: 'Local não encontrado.' });
+            }
+            registrarAuditoriaAdmin(admin, 'EXCLUIR_LOCAL_PONTO', `id=${idLimpo}`);
+            return res.json({ message: 'Coordenada removida com sucesso.' });
+        });
+    });
+});
+
 app.post('/admin/resumo-dia', authLimiter, (req, res) => {
     autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) {
@@ -1778,11 +2112,11 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
             registrarAuditoriaAdmin(
                 admin,
                 'FECHAR_PONTO',
-                `usuarioId=${idUsuarioLimpo}, contabilizarHoras=${outcome.deveContabilizar}, acrescimo=${outcome.acrescimoFormatado}`
+                `usuarioId=${idUsuarioLimpo}, contabilizarHoras=${outcome.deContabilizar}, acrescimo=${outcome.acrescimoFormatado}`
             );
 
             return res.json({
-                message: outcome.deveContabilizar
+                message: outcome.deContabilizar
                     ? `Ponto encerrado e +${outcome.acrescimoFormatado} contabilizados.`
                     : 'Ponto encerrado sem adicionar horas ao ranking.',
             });

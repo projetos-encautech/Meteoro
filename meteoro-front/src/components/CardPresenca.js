@@ -25,10 +25,15 @@ import {
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 
-// Coordenadas da sede (CEFET-MG Leopoldina), raio permitido e fallback do tempo mínimo de ponto
-const SEDE_LAT = -21.533;
-const SEDE_LNG = -42.635;
-const RAIO_PERMITIDO_METROS = 150;
+// Fallback da sede (CEFET-MG Leopoldina), raio permitido e tempo mínimo de ponto
+const SEDE_PADRAO = {
+  Id: 0,
+  Nome: "Sede Principal (CEFET-MG Leopoldina)",
+  Latitude: -21.533,
+  Longitude: -42.635,
+  RaioMetros: 150,
+  Ativo: 1,
+};
 const ALERTA_PRECISAO_METROS = 80;
 const COLD_START_DELAY_MS = 3500;
 const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
@@ -39,6 +44,28 @@ function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PA
     return fallback;
   }
   return num;
+}
+
+function normalizarLocais(lista) {
+  if (!Array.isArray(lista)) return [SEDE_PADRAO];
+  const validos = lista
+    .filter((item) => item && (item.Ativo === undefined || Number(item.Ativo) === 1))
+    .map((item, idx) => {
+      const lat = Number(item.Latitude ?? item.latitude);
+      const lng = Number(item.Longitude ?? item.longitude);
+      const raio = Number(item.RaioMetros ?? item.raioMetros ?? 150);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+      return {
+        Id: item.Id ?? item.id ?? idx + 1,
+        Nome: String(item.Nome ?? item.nome ?? `Local ${idx + 1}`),
+        Latitude: lat,
+        Longitude: lng,
+        RaioMetros: Number.isFinite(raio) && raio > 0 ? raio : 150,
+      };
+    })
+    .filter(Boolean);
+
+  return validos.length > 0 ? validos : [SEDE_PADRAO];
 }
 
 function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
@@ -55,6 +82,38 @@ function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 
   return R * c;
+}
+
+function avaliarLocalizacaoPermitida(latitude, longitude, locais) {
+  const lista = normalizarLocais(locais);
+  let melhorLocal = null;
+  let menorDistancia = Infinity;
+
+  for (const local of lista) {
+    const distancia = calcularDistanciaMetros(
+      latitude,
+      longitude,
+      local.Latitude,
+      local.Longitude
+    );
+    if (distancia <= local.RaioMetros) {
+      return {
+        permitido: true,
+        local,
+        distancia,
+      };
+    }
+    if (distancia < menorDistancia) {
+      menorDistancia = distancia;
+      melhorLocal = local;
+    }
+  }
+
+  return {
+    permitido: false,
+    local: melhorLocal,
+    distancia: Number.isFinite(menorDistancia) ? menorDistancia : null,
+  };
 }
 
 function obterMensagemErroGeolocalizacao(error) {
@@ -144,6 +203,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
   const [userData, setUserData] = useState([]);
   const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
   const [minimoPontoMinutos, setMinimoPontoMinutos] = useState(TEMPO_MINIMO_PONTO_MINUTOS_PADRAO);
+  const [locaisPermitidos, setLocaisPermitidos] = useState([SEDE_PADRAO]);
   const [carregando, setCarregando] = useState(true);
   const [encerrandoProprioPonto, setEncerrandoProprioPonto] = useState(false);
   const [etapaAcao, setEtapaAcao] = useState("");
@@ -224,9 +284,10 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
     }
     agendarAvisoColdStart();
     try {
-      const [resMembros, resConfig] = await Promise.allSettled([
+      const [resMembros, resConfig, resLocais] = await Promise.allSettled([
         axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 }),
         axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }),
+        axios.get(`${API_URL}/locais-permitidos`, { timeout: 15000 }),
       ]);
 
       limparColdStartTimer();
@@ -245,6 +306,13 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
           TEMPO_MINIMO_PONTO_MINUTOS_PADRAO
         );
         setMinimoPontoMinutos(minsConfig);
+      }
+
+      if (resLocais.status === "fulfilled") {
+        const dadosLocais = Array.isArray(resLocais.value.data)
+          ? resLocais.value.data
+          : resLocais.value.data?.locais;
+        setLocaisPermitidos(normalizarLocais(dadosLocais));
       }
     } catch (error) {
       limparColdStartTimer();
@@ -378,16 +446,24 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada }) {
       const position = await obterPosicaoComFallback();
       if (desmontadoRef.current) return;
       const { latitude, longitude, accuracy } = position.coords;
-      const distancia = calcularDistanciaMetros(latitude, longitude, SEDE_LAT, SEDE_LNG);
+      const validacaoLocal = avaliarLocalizacaoPermitida(
+        latitude,
+        longitude,
+        locaisPermitidos
+      );
 
-      if (distancia > RAIO_PERMITIDO_METROS) {
+      if (!validacaoLocal.permitido) {
         const detalhePrecisao =
           typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
             ? ` (margem estimada do GPS: ±${Math.round(accuracy)}m)`
             : "";
+        const distTexto =
+          typeof validacaoLocal.distancia === "number"
+            ? `${Math.round(validacaoLocal.distancia)}m do local mais próximo`
+            : "fora da área permitida";
         mostrarAlerta(
           "warning",
-          `É necessário estar na sede para fechar o ponto (distância atual: ${Math.round(distancia)}m${detalhePrecisao}).`
+          `É necessário estar em um local permitido para fechar o ponto (${distTexto}${detalhePrecisao}).`
         );
         setEncerrandoProprioPonto(false);
         setEtapaAcao("");
