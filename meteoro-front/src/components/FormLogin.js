@@ -16,7 +16,7 @@ import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
 
 import axios from "axios";
-import logoEncautech from "./img/Logo.png";
+import logoEncautech from "../img/Logo.png";
 
 const API_URL = "https://meteoro-mxev.onrender.com";
 export const CHAVE_USUARIO_ATIVO = "meteoro_usuario_ativo";
