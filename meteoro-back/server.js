@@ -1974,6 +1974,10 @@ app.post('/marcar-saida', async (req, res) => {
             );
 
             if (segundosFinais < minimoSegundos || descartarHoras) {
+                await queryTx(
+                    'UPDATE Horarios SET Saida = Entrada WHERE Id = ?',
+                    [horarioAberto.Id]
+                );
                 await queryTx('UPDATE Usuario SET esta_na_sede = 0 WHERE Id = ?', [idLimpo]);
                 return { status: 'ok_sem_horas' };
             }
