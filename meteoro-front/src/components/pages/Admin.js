@@ -8,6 +8,11 @@ import Button from "@mui/material/Button";
 import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
 import Snackbar from "@mui/material/Snackbar";
+import Dialog from "@mui/material/Dialog";
+import DialogTitle from "@mui/material/DialogTitle";
+import DialogContent from "@mui/material/DialogContent";
+import DialogContentText from "@mui/material/DialogContentText";
+import DialogActions from "@mui/material/DialogActions";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -60,6 +65,17 @@ const EXPEDIENTE_PADRAO = {
   diasSemana: [1, 2, 3, 4, 5],
   horaInicio: "07:00",
   horaFim: "19:00",
+};
+
+const DIALOGO_CONFIRMACAO_INICIAL = {
+  open: false,
+  titulo: "",
+  mensagem: "",
+  destaque: "",
+  textoConfirmar: "Confirmar",
+  textoCancelar: "Cancelar",
+  corConfirmar: "secondary",
+  acao: null,
 };
 
 function normalizarDiasForm(dias) {
@@ -272,6 +288,8 @@ function Admin() {
   const [excluindoUsuarioId, setExcluindoUsuarioId] = useState(null);
 
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
+  const [dialogConfirmacao, setDialogConfirmacao] = useState(DIALOGO_CONFIRMACAO_INICIAL);
+  const [executandoConfirmacao, setExecutandoConfirmacao] = useState(false);
 
   const idAdminSessao = useMemo(() => {
     const num = Number(usuarioId);
@@ -313,6 +331,33 @@ function Admin() {
   const mostrarAlerta = useCallback((severity, message) => {
     setAlerta({ open: true, severity, message });
   }, []);
+
+  const abrirConfirmacao = useCallback((config) => {
+    setDialogConfirmacao({
+      ...DIALOGO_CONFIRMACAO_INICIAL,
+      ...config,
+      open: true,
+    });
+  }, []);
+
+  const fecharConfirmacao = useCallback(() => {
+    if (executandoConfirmacao) return;
+    setDialogConfirmacao((prev) => ({ ...prev, open: false }));
+  }, [executandoConfirmacao]);
+
+  const handleConfirmarDialogo = async () => {
+    if (executandoConfirmacao) return;
+    const acaoExecutar = dialogConfirmacao.acao;
+    setExecutandoConfirmacao(true);
+    try {
+      if (typeof acaoExecutar === "function") {
+        await acaoExecutar();
+      }
+    } finally {
+      setExecutandoConfirmacao(false);
+      setDialogConfirmacao((prev) => ({ ...prev, open: false }));
+    }
+  };
 
   const agendarAvisoColdStart = useCallback(() => {
     limparColdStartTimer();
@@ -634,13 +679,8 @@ function Admin() {
     }
   };
 
-  const handleExcluirLocal = async (local) => {
+  const executarExclusaoLocal = async (local) => {
     if (!local?.Id || excluindoLocalId || !idAdminSessao) return;
-
-    const confirmado = window.confirm(
-      `Tem certeza que deseja excluir o local "${local.Nome}" (${local.Latitude}, ${local.Longitude})?`
-    );
-    if (!confirmado) return;
 
     setExcluindoLocalId(local.Id);
     fecharAlerta();
@@ -669,6 +709,20 @@ function Admin() {
       limparColdStartTimer();
       setExcluindoLocalId(null);
     }
+  };
+
+  const handleExcluirLocal = (local) => {
+    if (!local?.Id || excluindoLocalId || !idAdminSessao) return;
+
+    abrirConfirmacao({
+      titulo: "Excluir local permitido",
+      mensagem: "Você está prestes a remover permanentemente o local:",
+      destaque: `${local.Nome} (${local.Latitude}, ${local.Longitude})`,
+      textoConfirmar: "Excluir local",
+      textoCancelar: "Manter local",
+      corConfirmar: "secondary",
+      acao: () => executarExclusaoLocal(local),
+    });
   };
 
   const handleSalvarMinimoPonto = async (e) => {
@@ -764,13 +818,8 @@ function Admin() {
     }
   };
 
-  const handleExcluirUsuario = async (usr) => {
+  const executarExclusaoUsuario = async (usr) => {
     if (!usr?.Id || excluindoUsuarioId || zerandoHoras || !idAdminSessao) return;
-
-    const confirmado = window.confirm(
-      `Tem certeza que deseja excluir o usuário "${usr.Nome}" (${usr.Email})? Isso também removerá os registros de ponto e férias individuais vinculados a ele.`
-    );
-    if (!confirmado) return;
 
     setExcluindoUsuarioId(usr.Id);
     fecharAlerta();
@@ -805,17 +854,22 @@ function Admin() {
     }
   };
 
-  const handleFecharPonto = async (alvoUsuarioId, contabilizarHoras, nomeMembro = "") => {
+  const handleExcluirUsuario = (usr) => {
+    if (!usr?.Id || excluindoUsuarioId || zerandoHoras || !idAdminSessao) return;
+
+    abrirConfirmacao({
+      titulo: "Excluir usuário do sistema",
+      mensagem: `Deseja excluir ${usr.Nome} (${usr.Email})? Esta ação também removerá os registros de ponto e férias individuais vinculados a este membro.`,
+      destaque: `Usuário: ${usr.Nome} (#${usr.Id})`,
+      textoConfirmar: "Excluir usuário",
+      textoCancelar: "Cancelar",
+      corConfirmar: "secondary",
+      acao: () => executarExclusaoUsuario(usr),
+    });
+  };
+
+  const executarFechamentoPonto = async (alvoUsuarioId, contabilizarHoras) => {
     if (!alvoUsuarioId || fechandoUsuarioId || zerandoHoras || !idAdminSessao) return;
-
-    const alvoTexto = nomeMembro ? ` de ${nomeMembro}` : "";
-    const msgConfirmacao = contabilizarHoras
-      ? `Encerrar o ponto${alvoTexto} CONTABILIZANDO as horas até agora no ranking?`
-      : `Encerrar o ponto${alvoTexto} SEM contabilizar horas no ranking?`;
-
-    if (!window.confirm(msgConfirmacao)) {
-      return;
-    }
 
     setFechandoUsuarioId(String(alvoUsuarioId));
     fecharAlerta();
@@ -843,6 +897,24 @@ function Admin() {
       limparColdStartTimer();
       setFechandoUsuarioId(null);
     }
+  };
+
+  const handleFecharPonto = (alvoUsuarioId, contabilizarHoras, nomeMembro = "") => {
+    if (!alvoUsuarioId || fechandoUsuarioId || zerandoHoras || !idAdminSessao) return;
+
+    abrirConfirmacao({
+      titulo: "Encerrar ponto manualmente",
+      mensagem: contabilizarHoras
+        ? `O ponto ${nomeMembro ? `de ${nomeMembro}` : "selecionado"} será encerrado e as horas acumuladas até agora serão adicionadas ao ranking.`
+        : `O ponto ${nomeMembro ? `de ${nomeMembro}` : "selecionado"} será encerrado sem contabilizar horas no ranking.`,
+      destaque: contabilizarHoras
+        ? "Modo: Contabilizar horas no ranking"
+        : "Modo: Fechar sem contabilizar horas",
+      textoConfirmar: contabilizarHoras ? "Fechar e contabilizar horas" : "Fechar sem contabilizar",
+      textoCancelar: "Manter ponto aberto",
+      corConfirmar: contabilizarHoras ? "primary" : "secondary",
+      acao: () => executarFechamentoPonto(alvoUsuarioId, contabilizarHoras),
+    });
   };
 
   const handleAjustarHoras = async (e) => {
@@ -896,22 +968,8 @@ function Admin() {
     }
   };
 
-  const handleZerarHoras = async (apenasSelecionado = false) => {
+  const executarResetHoras = async (apenasSelecionado, nomeAlvo) => {
     if (salvandoHoras || zerandoHoras || !idAdminSessao) return;
-
-    const membroAlvo = membros.find((m) => String(m.Id) === String(usuarioSelecionadoId));
-    if (apenasSelecionado && !usuarioSelecionadoId) {
-      mostrarAlerta("warning", "Selecione um membro para zerar as horas.");
-      return;
-    }
-
-    const mensagemConfirmacao = apenasSelecionado
-      ? `Tem certeza que deseja zerar as horas de ${membroAlvo?.Nome || "este membro"} no banco de dados e remover registros de Horarios com mais de 15 dias?`
-      : "Tem certeza que deseja zerar as horas de TODOS os membros no banco de dados agora e remover registros de Horarios com mais de 15 dias?";
-
-    if (!window.confirm(mensagemConfirmacao)) {
-      return;
-    }
 
     setZerandoHoras(true);
     fecharAlerta();
@@ -928,7 +986,13 @@ function Admin() {
       );
 
       limparColdStartTimer();
-      mostrarAlerta("success", res.data?.message || "Horas zeradas com sucesso.");
+      mostrarAlerta(
+        "success",
+        res.data?.message ||
+          (apenasSelecionado
+            ? `Horas de ${nomeAlvo} zeradas com sucesso.`
+            : "Horas de todos os membros zeradas com sucesso.")
+      );
       await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
@@ -938,6 +1002,30 @@ function Admin() {
       limparColdStartTimer();
       setZerandoHoras(false);
     }
+  };
+
+  const handleZerarHoras = (apenasSelecionado = false) => {
+    if (salvandoHoras || zerandoHoras || !idAdminSessao) return;
+
+    const membroAlvo = membros.find((m) => String(m.Id) === String(usuarioSelecionadoId));
+    if (apenasSelecionado && !usuarioSelecionadoId) {
+      mostrarAlerta("warning", "Selecione um membro para zerar as horas.");
+      return;
+    }
+
+    const nomeAlvo = membroAlvo?.Nome || "este membro";
+
+    abrirConfirmacao({
+      titulo: apenasSelecionado ? "Zerar horas do membro" : "Zerar horas de todos os membros",
+      mensagem: apenasSelecionado
+        ? `O saldo de ${nomeAlvo} voltará para 00:00:00, o marco semanal será reiniciado e registros de Horarios com mais de 15 dias serão removidos.`
+        : "O saldo de TODOS os membros voltará para 00:00:00, o marco semanal será reiniciado e registros de Horarios com mais de 15 dias serão removidos.",
+      destaque: apenasSelecionado ? `Alvo: ${nomeAlvo}` : "Alvo: Todos os membros da EJ",
+      textoConfirmar: apenasSelecionado ? "Zerar horas do membro" : "Zerar horas de todos",
+      textoCancelar: "Cancelar",
+      corConfirmar: "secondary",
+      acao: () => executarResetHoras(apenasSelecionado, nomeAlvo),
+    });
   };
 
   const handleConfigurarSemana = async (e) => {
@@ -1024,12 +1112,8 @@ function Admin() {
     }
   };
 
-  const handleRemoverFerias = async (feriasId) => {
+  const executarRemocaoFerias = async (feriasId) => {
     if (!feriasId || removendoFeriasId || !idAdminSessao) return;
-
-    if (!window.confirm("Tem certeza que deseja remover este período de férias?")) {
-      return;
-    }
 
     setRemovendoFeriasId(feriasId);
     fecharAlerta();
@@ -1056,6 +1140,20 @@ function Admin() {
       limparColdStartTimer();
       setRemovendoFeriasId(null);
     }
+  };
+
+  const handleRemoverFerias = (feriasId) => {
+    if (!feriasId || removendoFeriasId || !idAdminSessao) return;
+
+    abrirConfirmacao({
+      titulo: "Remover período de férias",
+      mensagem: "Tem certeza que deseja remover este período de férias do cadastro?",
+      destaque: `Período ID #${feriasId}`,
+      textoConfirmar: "Remover período",
+      textoCancelar: "Manter período",
+      corConfirmar: "secondary",
+      acao: () => executarRemocaoFerias(feriasId),
+    });
   };
 
   const usuariosFiltrados = useMemo(() => {
@@ -2501,6 +2599,53 @@ function Admin() {
             </>
           )}
         </Box>
+
+        <Dialog
+          open={dialogConfirmacao.open}
+          onClose={fecharConfirmacao}
+          maxWidth="xs"
+          fullWidth
+        >
+          <DialogTitle sx={{ fontWeight: 700, color: "#4d4b5f" }}>
+            {dialogConfirmacao.titulo}
+          </DialogTitle>
+          <DialogContent>
+            <DialogContentText sx={{ color: "#333" }}>
+              {dialogConfirmacao.mensagem}
+              {dialogConfirmacao.destaque ? (
+                <>
+                  <br />
+                  <br />
+                  <strong>{dialogConfirmacao.destaque}</strong>
+                </>
+              ) : null}
+            </DialogContentText>
+          </DialogContent>
+          <DialogActions sx={{ flexDirection: "column", gap: 1, px: 3, pb: 2.5 }}>
+            <Button
+              type="button"
+              variant="contained"
+              color={dialogConfirmacao.corConfirmar || "secondary"}
+              fullWidth
+              disabled={executandoConfirmacao}
+              onClick={handleConfirmarDialogo}
+              sx={{ fontWeight: 700 }}
+            >
+              {executandoConfirmacao ? "Processando..." : dialogConfirmacao.textoConfirmar}
+            </Button>
+            <Button
+              type="button"
+              variant="outlined"
+              color="primary"
+              fullWidth
+              disabled={executandoConfirmacao}
+              onClick={fecharConfirmacao}
+              sx={{ fontWeight: 700 }}
+            >
+              {dialogConfirmacao.textoCancelar}
+            </Button>
+          </DialogActions>
+        </Dialog>
 
         <Snackbar
           open={alerta.open}
