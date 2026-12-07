@@ -4,7 +4,7 @@ const cors = require('cors');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const axios = require('axios');
-const rateLimit = require('express-rate-limit');
+const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
 
 const app = express();
 
@@ -36,18 +36,30 @@ app.use(
 
 app.use(express.json({ limit: '50kb' }));
 
+function chavePorIpEIdentificador(req, extra = '') {
+    const ip = ipKeyGenerator(req);
+    const identificador = extra ? String(extra).trim().toLowerCase() : '';
+    return identificador ? `${ip}:${identificador}` : ip;
+}
+
 const emailLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 3,
+    max: 5,
+    keyGenerator: (req) => chavePorIpEIdentificador(req, normalizarEmail(req.body?.email)),
     standardHeaders: true,
     legacyHeaders: false,
-    message: { message: 'Muitas solicitações de código. Aguarde 15 minutos e tente novamente.' },
+    message: { message: 'Muitas solicitações de código para este e-mail. Aguarde 15 minutos e tente novamente.' },
 });
 
 const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 15,
     skipSuccessfulRequests: true,
+    keyGenerator: (req) =>
+        chavePorIpEIdentificador(
+            req,
+            normalizarEmail(req.body?.email) || parseIdPositivo(req.body?.Id) || ''
+        ),
     standardHeaders: true,
     legacyHeaders: false,
     message: { message: 'Muitas tentativas de acesso em sequência. Aguarde 15 minutos antes de tentar novamente.' },
@@ -56,6 +68,11 @@ const loginLimiter = rateLimit({
 const pontoLimiter = rateLimit({
     windowMs: 5 * 60 * 1000,
     max: 30,
+    keyGenerator: (req) =>
+        chavePorIpEIdentificador(
+            req,
+            parseIdPositivo(req.body?.Id) || normalizarEmail(req.body?.email) || ''
+        ),
     standardHeaders: true,
     legacyHeaders: false,
     message: { message: 'Muitas requisições de ponto em sequência. Aguarde alguns instantes e tente novamente.' },
@@ -64,6 +81,13 @@ const pontoLimiter = rateLimit({
 const adminLimiter = rateLimit({
     windowMs: 5 * 60 * 1000,
     max: 120,
+    keyGenerator: (req) =>
+        chavePorIpEIdentificador(
+            req,
+            parseIdPositivo(req.body?.adminUsuarioId ?? req.body?.usuarioId) ||
+                normalizarEmail(req.body?.adminEmail) ||
+                ''
+        ),
     standardHeaders: true,
     legacyHeaders: false,
     message: { message: 'Muitas ações administrativas em sequência. Aguarde alguns instantes e tente novamente.' },
