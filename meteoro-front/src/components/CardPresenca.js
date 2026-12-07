@@ -178,6 +178,17 @@ function formatarMinutosSegundos(totalSegundos) {
   return `${String(minutos).padStart(2, "0")}min ${String(restoSegundos).padStart(2, "0")}s`;
 }
 
+function obterHorasAcumuladasMembro(user) {
+  const bruto =
+    user?.horas ??
+    user?.Horas ??
+    user?.totalHoras ??
+    user?.horas_totais ??
+    "00:00:00";
+  const texto = String(bruto ?? "").trim();
+  return texto || "00:00:00";
+}
+
 const theme = createTheme({
   palette: {
     mode: "light",
@@ -656,7 +667,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
               width: "100%",
               maxWidth: { xs: "100%", sm: 340 },
               mx: "auto",
-              pb: 1,
+              pb: 0.5,
             }}
           >
             <Box
@@ -667,12 +678,11 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
                 gap: 1.5,
                 width: "100%",
                 maxHeight: proprioPontoAberto
-                  ? { xs: 360, md: "calc(100vh - 245px)" }
-                  : { xs: 420, md: "calc(100vh - 190px)" },
-                minHeight: 240,
+                  ? { xs: 360, md: "calc(100vh - 280px)" }
+                  : { xs: 420, md: "calc(100vh - 210px)" },
                 overflowY: "auto",
                 px: 0.5,
-                py: 0.5,
+                py: 0.25,
               }}
             >
               {userData.map((user, index) => (
@@ -735,27 +745,28 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
 
                   <Box
                     sx={{
-                      display: "flex",
+                      display: "grid",
+                      gridTemplateColumns: "1fr auto 1fr",
                       alignItems: "center",
-                      justifyContent: "center",
-                      px: 1.5,
-                      py: 1.25,
+                      px: 1.25,
+                      py: 1.15,
+                      gap: 1,
                     }}
                   >
-                    <Box sx={{ width: "100%", textAlign: "center" }}>
+                    <Box sx={{ minWidth: 0, textAlign: "center" }}>
                       <Typography
                         variant="caption"
                         color="text.secondary"
                         sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
                       >
-                        Horas em aberto
+                        Tempo aberto
                       </Typography>
                       <Box
                         sx={{
-                          fontSize: { xs: "0.95rem", sm: "1rem" },
+                          fontSize: { xs: "0.92rem", sm: "0.98rem" },
                           fontWeight: 700,
                           color: "#222",
-                          mt: 0.25,
+                          mt: 0.2,
                           "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
                             fontSize: "inherit",
                             fontWeight: "inherit",
@@ -765,6 +776,29 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
                       >
                         <Relogio horas={user.horas} Entrada={user.Entrada} />
                       </Box>
+                    </Box>
+
+                    <Divider orientation="vertical" flexItem />
+
+                    <Box sx={{ minWidth: 0, textAlign: "center" }}>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
+                      >
+                        Horas acumuladas
+                      </Typography>
+                      <Typography
+                        sx={{
+                          fontSize: { xs: "0.92rem", sm: "0.98rem" },
+                          fontWeight: 700,
+                          color: "#db562b",
+                          mt: 0.2,
+                        }}
+                        noWrap
+                      >
+                        {obterHorasAcumuladasMembro(user)}
+                      </Typography>
                     </Box>
                   </Box>
                 </Card>
@@ -776,7 +810,6 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
                 sx={{
                   width: "100%",
                   flexShrink: 0,
-                  pt: 0.25,
                 }}
               >
                 <Button
