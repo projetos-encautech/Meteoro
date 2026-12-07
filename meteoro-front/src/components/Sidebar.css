@@ -28,10 +28,25 @@
   font-weight: 700;
 }
 
-/* Garante que telas sem sidebar fiquem centralizadas na janela inteira */
-.meteoro-login-wrapper {
-  margin-left: 0 !important;
-  width: 100%;
+/* No desktop, reserva o espaço da sidebar fixa nas rotas que exibem o menu lateral */
+@media (min-width: 769px) {
+  .meteoro-sidebar-desktop {
+    display: flex;
+  }
+
+  body > #root > div:not(.meteoro-sidebar-desktop):not(.meteoro-topbar-mobile) {
+    padding-left: var(--meteoro-sidebar-width);
+    min-width: 0;
+    transition: padding-left 0.2s ease;
+  }
+
+  /* Tela de login não renderiza sidebar: ocupa a janela inteira sem deslocamento */
+  body > #root > div.meteoro-login-wrapper,
+  .meteoro-login-wrapper {
+    padding-left: 0 !important;
+    margin-left: 0 !important;
+    width: 100%;
+  }
 }
 
 /* Mobile: esconde sidebar vertical, mostra topbar no topo */
