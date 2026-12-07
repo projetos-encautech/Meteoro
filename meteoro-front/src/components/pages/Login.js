@@ -28,7 +28,10 @@ function Login() {
   }
 
   return (
-    <div className="d-flex min-vh-100 justify-content-center align-items-center px-3 py-4">
+    <div
+      className="meteoro-login-wrapper d-flex min-vh-100 justify-content-center align-items-center px-3 py-4"
+      style={{ width: "100%" }}
+    >
       <div className="w-100" style={{ maxWidth: "420px" }}>
         <Formlogin onPresencaRegistrada={handleConcluido} />
       </div>
