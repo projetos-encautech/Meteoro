@@ -653,109 +653,130 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
               flexDirection: "column",
               alignItems: "center",
               gap: 1.5,
+              width: "100%",
+              maxWidth: { xs: "100%", sm: 340 },
+              mx: "auto",
               pb: 1,
             }}
           >
-            {userData.map((user, index) => (
-              <Card
-                key={`${user.Id ?? "ponto"}-${index}`}
-                sx={{
-                  width: "100%",
-                  maxWidth: { xs: "100%", sm: 340 },
-                  borderRadius: "12px",
-                  boxShadow:
-                    "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
-                }}
-              >
-                <Box
+            <Box
+              sx={{
+                display: "flex",
+                flexDirection: "column",
+                alignItems: "center",
+                gap: 1.5,
+                width: "100%",
+                maxHeight: proprioPontoAberto
+                  ? { xs: 360, md: "calc(100vh - 245px)" }
+                  : { xs: 420, md: "calc(100vh - 190px)" },
+                minHeight: 240,
+                overflowY: "auto",
+                px: 0.5,
+                py: 0.5,
+              }}
+            >
+              {userData.map((user, index) => (
+                <Card
+                  key={`${user.Id ?? "ponto"}-${index}`}
                   sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 1.5,
-                    p: 1.5,
+                    width: "100%",
+                    flexShrink: 0,
+                    borderRadius: "12px",
+                    boxShadow:
+                      "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
                   }}
                 >
-                  <Avatar
-                    src=""
+                  <Box
                     sx={{
-                      borderRadius: 2.5,
-                      width: 44,
-                      height: 44,
-                      bgcolor: "primary.main",
-                      color: "#fff",
-                      fontWeight: 700,
-                      fontSize: "0.95rem",
-                      flexShrink: 0,
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 1.5,
+                      p: 1.5,
                     }}
                   >
-                    {obterIniciais(user.Nome)}
-                  </Avatar>
-                  <Box sx={{ minWidth: 0, flex: 1 }}>
-                    <Typography
-                      variant="subtitle2"
-                      fontWeight={700}
-                      color="#4d4b5f"
-                      noWrap
-                      title={user.Nome}
-                    >
-                      {user.Nome}
-                    </Typography>
-                    <Typography
-                      variant="caption"
-                      color="#696c6f"
-                      display="block"
-                      noWrap
-                      title={user.Cargo}
-                    >
-                      {user.Cargo}
-                    </Typography>
-                  </Box>
-                </Box>
-
-                <Divider />
-
-                <Box
-                  sx={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    px: 1.5,
-                    py: 1.25,
-                  }}
-                >
-                  <Box sx={{ width: "100%", textAlign: "center" }}>
-                    <Typography
-                      variant="caption"
-                      color="text.secondary"
-                      sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
-                    >
-                      Horas em aberto
-                    </Typography>
-                    <Box
+                    <Avatar
+                      src=""
                       sx={{
-                        fontSize: { xs: "0.95rem", sm: "1rem" },
+                        borderRadius: 2.5,
+                        width: 44,
+                        height: 44,
+                        bgcolor: "primary.main",
+                        color: "#fff",
                         fontWeight: 700,
-                        color: "#222",
-                        mt: 0.25,
-                        "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
-                          fontSize: "inherit",
-                          fontWeight: "inherit",
-                          margin: 0,
-                        },
+                        fontSize: "0.95rem",
+                        flexShrink: 0,
                       }}
                     >
-                      <Relogio horas={user.horas} Entrada={user.Entrada} />
+                      {obterIniciais(user.Nome)}
+                    </Avatar>
+                    <Box sx={{ minWidth: 0, flex: 1 }}>
+                      <Typography
+                        variant="subtitle2"
+                        fontWeight={700}
+                        color="#4d4b5f"
+                        noWrap
+                        title={user.Nome}
+                      >
+                        {user.Nome}
+                      </Typography>
+                      <Typography
+                        variant="caption"
+                        color="#696c6f"
+                        display="block"
+                        noWrap
+                        title={user.Cargo}
+                      >
+                        {user.Cargo}
+                      </Typography>
                     </Box>
                   </Box>
-                </Box>
-              </Card>
-            ))}
+
+                  <Divider />
+
+                  <Box
+                    sx={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      px: 1.5,
+                      py: 1.25,
+                    }}
+                  >
+                    <Box sx={{ width: "100%", textAlign: "center" }}>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
+                      >
+                        Horas em aberto
+                      </Typography>
+                      <Box
+                        sx={{
+                          fontSize: { xs: "0.95rem", sm: "1rem" },
+                          fontWeight: 700,
+                          color: "#222",
+                          mt: 0.25,
+                          "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
+                            fontSize: "inherit",
+                            fontWeight: "inherit",
+                            margin: 0,
+                          },
+                        }}
+                      >
+                        <Relogio horas={user.horas} Entrada={user.Entrada} />
+                      </Box>
+                    </Box>
+                  </Box>
+                </Card>
+              ))}
+            </Box>
 
             {proprioPontoAberto && (
               <Box
                 sx={{
                   width: "100%",
-                  maxWidth: { xs: "100%", sm: 340 },
+                  flexShrink: 0,
+                  pt: 0.25,
                 }}
               >
                 <Button
