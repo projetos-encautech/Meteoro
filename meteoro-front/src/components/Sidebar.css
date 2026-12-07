@@ -1,4 +1,8 @@
-/* Desktop: mostra sidebar, esconde topbar */
+:root {
+  --meteoro-sidebar-width: 240px;
+}
+
+/* Desktop: mostra sidebar fixa, esconde topbar */
 .meteoro-topbar-mobile {
   display: none;
 }
@@ -6,6 +10,11 @@
 .meteoro-sidebar-desktop {
   display: flex;
   flex-shrink: 0;
+  position: fixed;
+  top: 0;
+  left: 0;
+  height: 100vh;
+  z-index: 1000;
 }
 
 .meteoro-sidebar-desktop a {
@@ -17,6 +26,19 @@
   background-color: rgba(219, 86, 43, 0.85);
   border-radius: 8px;
   font-weight: 700;
+}
+
+/* Empurra o conteúdo principal para a direita da sidebar fixa no desktop */
+@media (min-width: 769px) {
+  .meteoro-sidebar-desktop {
+    display: flex;
+  }
+
+  body > #root > div:not(.meteoro-sidebar-desktop):not(.meteoro-topbar-mobile) {
+    margin-left: var(--meteoro-sidebar-width);
+    min-width: 0;
+    transition: margin-left 0.2s ease;
+  }
 }
 
 /* Mobile: esconde sidebar vertical, mostra topbar no topo */

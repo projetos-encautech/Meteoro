@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   CDBSidebar,
   CDBSidebarHeader,
@@ -19,6 +19,7 @@ import './Sidebar.css';
 const Sidebar = () => {
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const sidebarRef = useRef(null);
   const [usuarioId, setUsuarioId] = useState(() => obterUsuarioAtivoSessao());
   const [isAdmin, setIsAdmin] = useState(() => Boolean(obterAdminSessao()));
 
@@ -36,6 +37,25 @@ const Sidebar = () => {
       window.removeEventListener('storage', atualizarSessao);
     };
   }, [atualizarSessao]);
+
+  // Sincroniza a largura real da sidebar (aberta ou recolhida) com uma variável CSS global
+  useEffect(() => {
+    const el = sidebarRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+
+    const atualizarLargura = () => {
+      const largura = Math.round(el.getBoundingClientRect().width);
+      if (largura > 0) {
+        document.documentElement.style.setProperty('--meteoro-sidebar-width', `${largura}px`);
+      }
+    };
+
+    atualizarLargura();
+    const observer = new ResizeObserver(atualizarLargura);
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, []);
 
   const handleSair = useCallback(() => {
     salvarUsuarioAtivoSessao(null);
@@ -119,15 +139,15 @@ const Sidebar = () => {
         </nav>
       </header>
 
-      {/* Sidebar exibida apenas em telas desktop */}
-      <div className="meteoro-sidebar-desktop">
+      {/* Sidebar fixa exibida apenas em telas desktop */}
+      <aside ref={sidebarRef} className="meteoro-sidebar-desktop" aria-label="Menu lateral">
         <CDBSidebar
           textColor="#fff"
           backgroundColor="#ffa500"
           style={{
+            height: '100vh',
             minHeight: '100vh',
-            height: '100%',
-            alignSelf: 'stretch',
+            maxHeight: '100vh',
             display: 'flex',
             flexDirection: 'column',
           }}
@@ -136,7 +156,7 @@ const Sidebar = () => {
             METEORO
           </CDBSidebarHeader>
 
-          <CDBSidebarContent style={{ flex: 1 }}>
+          <CDBSidebarContent style={{ flex: 1, overflowY: 'auto' }}>
             <CDBSidebarMenu>
               {itensMenuDesktop.map((item) => {
                 if (item.onClick) {
@@ -185,7 +205,7 @@ const Sidebar = () => {
             </div>
           </CDBSidebarFooter>
         </CDBSidebar>
-      </div>
+      </aside>
     </>
   );
 };
