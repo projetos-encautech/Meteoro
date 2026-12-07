@@ -42,6 +42,26 @@ const SEDE_PADRAO = {
   Ativo: 1,
 };
 
+function registrarLogPresenca(usuarioId, acao, status = "info", detalhes = {}) {
+  const idSessao = usuarioId ?? obterUsuarioAtivoSessao();
+  const payload = {
+    ...(idSessao ? { usuarioId: Number(idSessao) } : {}),
+    origem: "CardPresenca",
+    acao: String(acao),
+    status: String(status),
+    detalhes,
+    ocorridoEm: new Date().toISOString(),
+  };
+
+  console.info("[LOG_PRESENCA]", payload);
+
+  axios
+    .post(`${API_URL}/logs-usuario`, payload, { timeout: 5000 })
+    .catch(() => {
+      // Falha no envio do log não deve interromper o fluxo de presença
+    });
+}
+
 function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PADRAO) {
   const num = Number(valor);
   if (!Number.isInteger(num) || num < 0 || num > 240) {
@@ -341,6 +361,12 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
       limparColdStartTimer();
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
       console.error("Erro ao buscar dados da API:", error);
+      registrarLogPresenca(
+        obterUsuarioAtivoSessao() || usuarioAtivoId,
+        "atualizar_membros_presentes",
+        "erro_api",
+        { message: error?.message || "Falha ao buscar dados da API" }
+      );
       mostrarAlerta("error", "Não foi possível atualizar a lista de pontos abertos.");
     } finally {
       limparColdStartTimer();
@@ -348,7 +374,7 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
         setCarregando(false);
       }
     }
-  }, [agendarAvisoColdStart, limparColdStartTimer, mostrarAlerta]);
+  }, [agendarAvisoColdStart, limparColdStartTimer, mostrarAlerta, usuarioAtivoId]);
 
   useEffect(() => {
     fetchData();
@@ -388,11 +414,17 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
         if (desmontadoRef.current) return;
 
         if (res.data === "Informações incorretas") {
+          registrarLogPresenca(idAlvo, "fechar_ponto", "ja_encerrado", { descartarHoras });
           await fetchData();
           if (notificarSaida) notificarSaida("fechado");
           mostrarAlerta("info", "Seu ponto já havia sido encerrado. A lista foi sincronizada.");
           return;
         }
+
+        registrarLogPresenca(idAlvo, "fechar_ponto", "sucesso", {
+          descartarHoras,
+          minimoAplicado,
+        });
 
         await fetchData();
         if (notificarSaida) {
@@ -424,6 +456,9 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
             err.response.data?.tempoMinimoMinutos,
             minimoAplicado
           );
+          registrarLogPresenca(idAlvo, "fechar_ponto_abaixo_minimo", "confirmacao_solicitada", {
+            minimoServidor: minsServidor,
+          });
           setMinimoPontoMinutos(minsServidor);
           setDialogMinimo({
             open: true,
@@ -444,6 +479,11 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
           err?.code === "ECONNABORTED"
             ? "O servidor demorou para responder ao encerrar o ponto. Tente novamente."
             : err?.response?.data?.message || "Erro ao registrar saída.";
+        registrarLogPresenca(idAlvo, "fechar_ponto", "erro_api", {
+          status: err?.response?.status || null,
+          descartarHoras,
+          message: msgServidor,
+        });
         mostrarAlerta("error", msgServidor);
       } finally {
         limparColdStartTimer();
@@ -465,8 +505,10 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
     const emailAlvo = membroAtivo?.Email ? String(membroAtivo.Email).trim().toLowerCase() : "";
 
     fecharAlerta();
+    registrarLogPresenca(idAlvo, "fechar_ponto_iniciado", "tentativa");
 
     if (!navigator.geolocation) {
+      registrarLogPresenca(idAlvo, "fechar_ponto_gps", "erro", { motivo: "NO_GEO" });
       mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
       return;
     }
@@ -482,6 +524,22 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
         latitude,
         longitude,
         locaisPermitidos
+      );
+
+      registrarLogPresenca(
+        idAlvo,
+        "fechar_ponto_gps",
+        validacaoLocal.permitido ? "ok" : "bloqueado",
+        {
+          latitude,
+          longitude,
+          accuracy: typeof accuracy === "number" ? Math.round(accuracy) : null,
+          distancia:
+            typeof validacaoLocal.distancia === "number"
+              ? Math.round(validacaoLocal.distancia)
+              : null,
+          local: validacaoLocal.local?.Nome || null,
+        }
       );
 
       if (!validacaoLocal.permitido) {
@@ -508,6 +566,10 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
         segundosDecorridos !== null &&
         segundosDecorridos < minimoPontoSegundos
       ) {
+        registrarLogPresenca(idAlvo, "fechar_ponto_abaixo_minimo", "confirmacao_solicitada", {
+          segundosDecorridos,
+          minimoPontoSegundos,
+        });
         setEncerrandoProprioPonto(false);
         setEtapaAcao("");
         setDialogMinimo({
@@ -534,9 +596,16 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
       limparColdStartTimer();
       if (desmontadoRef.current) return;
       if (err && typeof err.code === "number") {
+        registrarLogPresenca(idAlvo, "fechar_ponto_gps", "erro", {
+          code: err.code,
+          message: err.message,
+        });
         mostrarAlerta("error", obterMensagemErroGeolocalizacao(err));
       } else {
         console.error(err);
+        registrarLogPresenca(idAlvo, "fechar_ponto_gps", "erro", {
+          message: err?.message || "Erro ao verificar localização para fechar o ponto.",
+        });
         mostrarAlerta("error", "Erro ao verificar localização para fechar o ponto.");
       }
       setEncerrandoProprioPonto(false);
@@ -546,6 +615,15 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
 
   function handleContinuarPontoAberto() {
     const minsDialog = dialogMinimo.minimoMinutos ?? minimoPontoMinutos;
+    registrarLogPresenca(
+      dialogMinimo.idAlvo || usuarioAtivoId,
+      "fechar_ponto_abaixo_minimo",
+      "mantido_aberto",
+      {
+        segundosDecorridos: dialogMinimo.segundosDecorridos,
+        minimoMinutos: minsDialog,
+      }
+    );
     setDialogMinimo((prev) => ({ ...prev, open: false }));
     mostrarAlerta(
       "info",
@@ -555,6 +633,15 @@ function CardPresenca({ atualizacaoKey = 0, onSaidaRegistrada, onPontoAlterado }
 
   async function handleConfirmarFecharSemHoras() {
     const dadosDialog = { ...dialogMinimo };
+    registrarLogPresenca(
+      dadosDialog.idAlvo || usuarioAtivoId,
+      "fechar_ponto_abaixo_minimo",
+      "descartar_horas_confirmado",
+      {
+        segundosDecorridos: dadosDialog.segundosDecorridos,
+        minimoMinutos: dadosDialog.minimoMinutos ?? minimoPontoMinutos,
+      }
+    );
     setDialogMinimo((prev) => ({ ...prev, open: false }));
     if (!dadosDialog.idAlvo) return;
 

@@ -78,6 +78,26 @@ const DIALOGO_CONFIRMACAO_INICIAL = {
   acao: null,
 };
 
+function registrarLogAdmin(adminId, acao, status = "info", detalhes = {}) {
+  const idSessao = adminId ?? obterUsuarioAtivoSessao();
+  const payload = {
+    ...(idSessao ? { usuarioId: Number(idSessao) } : {}),
+    origem: "Admin",
+    acao: String(acao),
+    status: String(status),
+    detalhes,
+    ocorridoEm: new Date().toISOString(),
+  };
+
+  console.info("[LOG_ADMIN]", payload);
+
+  axios
+    .post(`${API_URL}/logs-usuario`, payload, { timeout: 5000 })
+    .catch(() => {
+      // Falha no envio do log não deve interromper operações administrativas
+    });
+}
+
 function normalizarDiasForm(dias) {
   if (!Array.isArray(dias)) return [...EXPEDIENTE_PADRAO.diasSemana];
   return Array.from(
@@ -395,8 +415,13 @@ function Admin() {
   };
 
   const tratarErroAdmin = useCallback(
-    (err, mensagemPadrao) => {
+    (err, mensagemPadrao, acaoContexto = "operacao_admin") => {
       const status = err?.response?.status;
+      registrarLogAdmin(idAdminSessao, acaoContexto, "erro_api", {
+        status: status || null,
+        message: err?.response?.data?.message || err?.message || mensagemPadrao,
+      });
+
       if (status === 401 || status === 403) {
         setSemPermissaoAdmin(true);
         if (idAdminSessao) {
@@ -445,19 +470,31 @@ function Admin() {
 
   const handleCapturarGpsLocal = () => {
     if (!navigator.geolocation) {
+      registrarLogAdmin(idAdminSessao, "capturar_gps_local", "erro", { motivo: "NO_GEO" });
       mostrarAlerta("error", "Geolocalização não é suportada por este navegador.");
       return;
     }
     setCapturandoGpsLocal(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setLatLocalForm(String(Number(pos.coords.latitude.toFixed(7))));
-        setLngLocalForm(String(Number(pos.coords.longitude.toFixed(7))));
+        const latArred = Number(pos.coords.latitude.toFixed(7));
+        const lngArred = Number(pos.coords.longitude.toFixed(7));
+        setLatLocalForm(String(latArred));
+        setLngLocalForm(String(lngArred));
         setCapturandoGpsLocal(false);
+        registrarLogAdmin(idAdminSessao, "capturar_gps_local", "sucesso", {
+          latitude: latArred,
+          longitude: lngArred,
+          accuracy: typeof pos.coords.accuracy === "number" ? Math.round(pos.coords.accuracy) : null,
+        });
         mostrarAlerta("info", "Coordenadas atuais preenchidas. Revise o nome e o raio antes de salvar.");
       },
       (err) => {
         setCapturandoGpsLocal(false);
+        registrarLogAdmin(idAdminSessao, "capturar_gps_local", "erro", {
+          code: err?.code || null,
+          message: err?.message || "Erro ao obter localização atual.",
+        });
         mostrarAlerta("error", err?.message || "Não foi possível obter sua localização atual.");
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
@@ -504,6 +541,7 @@ function Admin() {
 
         const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
         const listaUsuarios = Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : [];
+        const listaRegistros = Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : [];
         const encontrado =
           listaUsuarios.find((u) => Number(u.Id) === idAdminSessao) ||
           listaMembros.find((m) => Number(m.Id) === idAdminSessao);
@@ -512,7 +550,7 @@ function Admin() {
           setNomeAdmin(encontrado.Nome);
         }
 
-        setRegistrosDia(Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : []);
+        setRegistrosDia(listaRegistros);
         setMembros(listaMembros);
         setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
         setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
@@ -541,10 +579,15 @@ function Admin() {
         if (!usuarioSelecionadoId && listaMembros.length > 0) {
           setUsuarioSelecionadoId(String(listaMembros[0].Id));
         }
+
+        registrarLogAdmin(idAdminSessao, "carregar_painel_admin", "sucesso", {
+          totalUsuarios: listaUsuarios.length,
+          totalRegistrosDia: listaRegistros.length,
+        });
       } catch (err) {
         limparColdStartTimer();
         console.error("Erro ao carregar painel admin:", err);
-        tratarErroAdmin(err, "Erro ao carregar dados administrativos.");
+        tratarErroAdmin(err, "Erro ao carregar dados administrativos.", "carregar_painel_admin");
       } finally {
         limparColdStartTimer();
         setCarregandoResumo(false);
@@ -572,16 +615,27 @@ function Admin() {
 
     const diasLimpos = normalizarDiasForm(diasFuncionamento);
     if (diasLimpos.length === 0) {
+      registrarLogAdmin(idAdminSessao, "salvar_funcionamento", "validacao_falha", {
+        motivo: "sem_dias_selecionados",
+      });
       mostrarAlerta("warning", "Selecione pelo menos um dia da semana em que a EJ funciona.");
       return;
     }
 
     if (!horaInicioFunc || !horaFimFunc) {
+      registrarLogAdmin(idAdminSessao, "salvar_funcionamento", "validacao_falha", {
+        motivo: "horario_ausente",
+      });
       mostrarAlerta("warning", "Informe os horários de início e fim de funcionamento.");
       return;
     }
 
     if (horaInicioFunc === horaFimFunc) {
+      registrarLogAdmin(idAdminSessao, "salvar_funcionamento", "validacao_falha", {
+        motivo: "horarios_iguais",
+        horaInicio: horaInicioFunc,
+        horaFim: horaFimFunc,
+      });
       mostrarAlerta("warning", "O horário de início e o horário de fim não podem ser iguais.");
       return;
     }
@@ -607,6 +661,11 @@ function Admin() {
       setExpedienteAtivoResumo(
         formatarResumoExpedienteFront(diasLimpos, horaInicioFunc, horaFimFunc)
       );
+      registrarLogAdmin(idAdminSessao, "salvar_funcionamento", "sucesso", {
+        diasSemana: diasLimpos,
+        horaInicio: horaInicioFunc,
+        horaFim: horaFimFunc,
+      });
       mostrarAlerta(
         "success",
         res.data?.message || "Dias e horário de funcionamento da EJ salvos com sucesso."
@@ -615,7 +674,7 @@ function Admin() {
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao salvar funcionamento da EJ:", err);
-      tratarErroAdmin(err, "Erro ao salvar dias e horário de funcionamento.");
+      tratarErroAdmin(err, "Erro ao salvar dias e horário de funcionamento.", "salvar_funcionamento");
     } finally {
       limparColdStartTimer();
       setSalvandoFuncionamento(false);
@@ -630,20 +689,25 @@ function Admin() {
     const latNum = Number(String(latLocalForm).replace(",", "."));
     const lngNum = Number(String(lngLocalForm).replace(",", "."));
     const raioNum = Number(raioLocalForm);
+    const acaoLog = editandoLocalId ? "editar_local" : "criar_local";
 
     if (!nomeLimpo) {
+      registrarLogAdmin(idAdminSessao, acaoLog, "validacao_falha", { motivo: "nome_vazio" });
       mostrarAlerta("warning", "Informe o nome do local.");
       return;
     }
     if (!Number.isFinite(latNum) || latNum < -90 || latNum > 90) {
+      registrarLogAdmin(idAdminSessao, acaoLog, "validacao_falha", { motivo: "latitude_invalida" });
       mostrarAlerta("warning", "Latitude inválida. Informe um número entre -90 e 90.");
       return;
     }
     if (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180) {
+      registrarLogAdmin(idAdminSessao, acaoLog, "validacao_falha", { motivo: "longitude_invalida" });
       mostrarAlerta("warning", "Longitude inválida. Informe um número entre -180 e 180.");
       return;
     }
     if (!Number.isInteger(raioNum) || raioNum < 10 || raioNum > 10000) {
+      registrarLogAdmin(idAdminSessao, acaoLog, "validacao_falha", { motivo: "raio_invalido" });
       mostrarAlerta("warning", "Raio inválido. Informe um número inteiro em metros (10 a 10000).");
       return;
     }
@@ -666,13 +730,21 @@ function Admin() {
 
       const res = await axios.post(`${API_URL}${endpoint}`, payload, { timeout: 15000 });
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, acaoLog, "sucesso", {
+        localId: editandoLocalId ? Number(editandoLocalId) : null,
+        nome: nomeLimpo,
+        latitude: latNum,
+        longitude: lngNum,
+        raioMetros: raioNum,
+        ativo: ativoLocalForm ? 1 : 0,
+      });
       mostrarAlerta("success", res.data?.message || "Coordenada salva com sucesso.");
       limparFormularioLocal();
       await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao salvar local:", err);
-      tratarErroAdmin(err, "Erro ao salvar coordenada.");
+      tratarErroAdmin(err, "Erro ao salvar coordenada.", acaoLog);
     } finally {
       limparColdStartTimer();
       setSalvandoLocal(false);
@@ -696,6 +768,10 @@ function Admin() {
         { timeout: 15000 }
       );
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "excluir_local", "sucesso", {
+        localId: Number(local.Id),
+        nome: local.Nome,
+      });
       mostrarAlerta("success", res.data?.message || "Coordenada excluída com sucesso.");
       if (Number(editandoLocalId) === Number(local.Id)) {
         limparFormularioLocal();
@@ -704,7 +780,7 @@ function Admin() {
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao excluir local:", err);
-      tratarErroAdmin(err, "Erro ao excluir coordenada.");
+      tratarErroAdmin(err, "Erro ao excluir coordenada.", "excluir_local");
     } finally {
       limparColdStartTimer();
       setExcluindoLocalId(null);
@@ -731,6 +807,9 @@ function Admin() {
 
     const minutosNum = Number(tempoMinimoMinutos);
     if (!Number.isInteger(minutosNum) || minutosNum < 0 || minutosNum > 240) {
+      registrarLogAdmin(idAdminSessao, "salvar_minimo_ponto", "validacao_falha", {
+        valorInformado: tempoMinimoMinutos,
+      });
       mostrarAlerta("warning", "Informe um valor inteiro de minutos entre 0 e 240.");
       return;
     }
@@ -753,12 +832,15 @@ function Admin() {
       const confirmado = Number(res.data?.tempoMinimoMinutos ?? minutosNum);
       setTempoMinimoAtivo(confirmado);
       setTempoMinimoMinutos(String(confirmado));
+      registrarLogAdmin(idAdminSessao, "salvar_minimo_ponto", "sucesso", {
+        tempoMinimoMinutos: confirmado,
+      });
       mostrarAlerta("success", res.data?.message || "Tempo mínimo de ponto atualizado.");
       await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao salvar tempo mínimo de ponto:", err);
-      tratarErroAdmin(err, "Erro ao atualizar tempo mínimo de ponto.");
+      tratarErroAdmin(err, "Erro ao atualizar tempo mínimo de ponto.", "salvar_minimo_ponto");
     } finally {
       limparColdStartTimer();
       setSalvandoMinimoPonto(false);
@@ -769,12 +851,16 @@ function Admin() {
     e.preventDefault();
     if (salvandoUsuario || zerandoHoras || !idAdminSessao) return;
 
+    const acaoLog = editandoUsuarioId ? "editar_usuario" : "criar_usuario";
+
     if (!nomeUsuarioForm.trim() || !emailUsuarioForm.trim() || !cargoUsuarioForm.trim()) {
+      registrarLogAdmin(idAdminSessao, acaoLog, "validacao_falha", { motivo: "campos_obrigatorios" });
       mostrarAlerta("warning", "Preencha Nome, E-mail e Cargo do usuário.");
       return;
     }
 
     if (senhaUsuarioForm.trim() && senhaUsuarioForm.trim().length < 6) {
+      registrarLogAdmin(idAdminSessao, acaoLog, "validacao_falha", { motivo: "senha_curta" });
       mostrarAlerta("warning", "A senha deve ter pelo menos 6 caracteres.");
       return;
     }
@@ -787,6 +873,7 @@ function Admin() {
       const endpoint = editandoUsuarioId ? "/admin/usuarios/editar" : "/admin/usuarios/criar";
       const novoIsAdmin = isAdminForm ? 1 : 0;
       const departamentoFinal = departamentoUsuarioForm.trim() || DEPARTAMENTO_PADRAO;
+      const temSenhaNova = Boolean(senhaUsuarioForm.trim());
       const payload = {
         adminUsuarioId: idAdminSessao,
         usuarioId: editandoUsuarioId ? Number(editandoUsuarioId) : undefined,
@@ -795,7 +882,7 @@ function Admin() {
         cargo: cargoUsuarioForm.trim(),
         departamento: departamentoFinal,
         Departamento: departamentoFinal,
-        ...(senhaUsuarioForm.trim() ? { senha: senhaUsuarioForm.trim() } : {}),
+        ...(temSenhaNova ? { senha: senhaUsuarioForm.trim() } : {}),
         isAdmin: novoIsAdmin,
         primeiroLogin: primeiroLoginForm ? 1 : 0,
       };
@@ -805,13 +892,22 @@ function Admin() {
       if (editandoUsuarioId && Number(editandoUsuarioId) === idAdminSessao) {
         salvarUsuarioAtivoSessao(idAdminSessao, novoIsAdmin === 1);
       }
+      registrarLogAdmin(idAdminSessao, acaoLog, "sucesso", {
+        alvoUsuarioId: editandoUsuarioId ? Number(editandoUsuarioId) : null,
+        email: payload.email,
+        cargo: payload.cargo,
+        departamento: departamentoFinal,
+        isAdmin: novoIsAdmin,
+        primeiroLogin: payload.primeiroLogin,
+        alterouSenha: temSenhaNova,
+      });
       mostrarAlerta("success", res.data?.message || "Usuário salvo com sucesso.");
       limparFormularioUsuario();
       await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao salvar usuário:", err);
-      tratarErroAdmin(err, "Erro ao salvar usuário.");
+      tratarErroAdmin(err, "Erro ao salvar usuário.", acaoLog);
     } finally {
       limparColdStartTimer();
       setSalvandoUsuario(false);
@@ -836,6 +932,11 @@ function Admin() {
       );
 
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "excluir_usuario", "sucesso", {
+        alvoUsuarioId: Number(usr.Id),
+        nome: usr.Nome,
+        email: usr.Email,
+      });
       mostrarAlerta("success", res.data?.message || "Usuário excluído com sucesso.");
       if (Number(editandoUsuarioId) === Number(usr.Id)) {
         limparFormularioUsuario();
@@ -847,7 +948,7 @@ function Admin() {
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao excluir usuário:", err);
-      tratarErroAdmin(err, "Erro ao excluir usuário.");
+      tratarErroAdmin(err, "Erro ao excluir usuário.", "excluir_usuario");
     } finally {
       limparColdStartTimer();
       setExcluindoUsuarioId(null);
@@ -887,12 +988,16 @@ function Admin() {
       );
 
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "fechar_ponto_manual", "sucesso", {
+        alvoUsuarioId: Number(alvoUsuarioId),
+        contabilizarHoras: Boolean(contabilizarHoras),
+      });
       mostrarAlerta("success", res.data?.message || "Ponto encerrado com sucesso.");
       await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao fechar ponto manualmente:", err);
-      tratarErroAdmin(err, "Erro ao encerrar o ponto do membro.");
+      tratarErroAdmin(err, "Erro ao encerrar o ponto do membro.", "fechar_ponto_manual");
     } finally {
       limparColdStartTimer();
       setFechandoUsuarioId(null);
@@ -922,12 +1027,17 @@ function Admin() {
     if (salvandoHoras || zerandoHoras || !idAdminSessao) return;
 
     if (!usuarioSelecionadoId) {
+      registrarLogAdmin(idAdminSessao, "ajustar_horas", "validacao_falha", { motivo: "membro_nao_selecionado" });
       mostrarAlerta("warning", "Selecione um membro para ajustar as horas.");
       return;
     }
 
     const regexHora = /^\d{1,4}:[0-5]\d:[0-5]\d$/;
     if (!regexHora.test(horasAjuste.trim())) {
+      registrarLogAdmin(idAdminSessao, "ajustar_horas", "validacao_falha", {
+        motivo: "formato_invalido",
+        horas: horasAjuste.trim(),
+      });
       mostrarAlerta("warning", "Formato inválido. Use HH:MM:SS com minutos e segundos entre 00 e 59 (ex.: 02:30:00).");
       return;
     }
@@ -952,6 +1062,12 @@ function Admin() {
       const acaoTexto = modoAjuste === "somar" ? "adicionadas a" : "definidas para";
 
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "ajustar_horas", "sucesso", {
+        alvoUsuarioId: Number(usuarioSelecionadoId),
+        nomeMembro: membroAlvo?.Nome || null,
+        modo: modoAjuste,
+        horas: horasAjuste.trim(),
+      });
       mostrarAlerta(
         "success",
         res.data?.message ||
@@ -961,7 +1077,7 @@ function Admin() {
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao ajustar horas:", err);
-      tratarErroAdmin(err, "Erro ao ajustar horas do membro.");
+      tratarErroAdmin(err, "Erro ao ajustar horas do membro.", "ajustar_horas");
     } finally {
       limparColdStartTimer();
       setSalvandoHoras(false);
@@ -986,6 +1102,11 @@ function Admin() {
       );
 
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "zerar_horas", "sucesso", {
+        escopo: apenasSelecionado ? "membro" : "todos",
+        alvoUsuarioId: apenasSelecionado ? Number(usuarioSelecionadoId) : null,
+        nomeAlvo: apenasSelecionado ? nomeAlvo : "Todos os membros",
+      });
       mostrarAlerta(
         "success",
         res.data?.message ||
@@ -997,7 +1118,7 @@ function Admin() {
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao zerar horas:", err);
-      tratarErroAdmin(err, "Erro ao zerar horas no banco de dados.");
+      tratarErroAdmin(err, "Erro ao zerar horas no banco de dados.", "zerar_horas");
     } finally {
       limparColdStartTimer();
       setZerandoHoras(false);
@@ -1033,6 +1154,9 @@ function Admin() {
     if (salvandoSemana || !idAdminSessao) return;
 
     if (!semanaInicio || !/^\d{4}-\d{2}-\d{2}$/.test(semanaInicio)) {
+      registrarLogAdmin(idAdminSessao, "configurar_semana", "validacao_falha", {
+        semanaInicio,
+      });
       mostrarAlerta("warning", "Selecione uma data válida para o início da semana (segunda-feira).");
       return;
     }
@@ -1054,13 +1178,18 @@ function Admin() {
       );
 
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "configurar_semana", "sucesso", {
+        semanaInicio,
+        metaHoras: Number(metaHorasSemana),
+        motivo: motivoSemana.trim() || null,
+      });
       mostrarAlerta("success", res.data?.message || "Meta semanal salva com sucesso.");
       setMotivoSemana("");
       await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao configurar meta semanal:", err);
-      tratarErroAdmin(err, "Erro ao salvar meta semanal.");
+      tratarErroAdmin(err, "Erro ao salvar meta semanal.", "configurar_semana");
     } finally {
       limparColdStartTimer();
       setSalvandoSemana(false);
@@ -1072,11 +1201,17 @@ function Admin() {
     if (salvandoFerias || !idAdminSessao) return;
 
     if (!dataInicioFerias || !dataFimFerias) {
+      registrarLogAdmin(idAdminSessao, "cadastrar_ferias", "validacao_falha", { motivo: "datas_ausentes" });
       mostrarAlerta("warning", "Informe a data inicial e a data final do período de férias.");
       return;
     }
 
     if (dataFimFerias < dataInicioFerias) {
+      registrarLogAdmin(idAdminSessao, "cadastrar_ferias", "validacao_falha", {
+        motivo: "data_fim_menor",
+        dataInicio: dataInicioFerias,
+        dataFim: dataFimFerias,
+      });
       mostrarAlerta("warning", "A data final não pode ser anterior à data inicial.");
       return;
     }
@@ -1099,13 +1234,19 @@ function Admin() {
       );
 
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "cadastrar_ferias", "sucesso", {
+        alvoUsuarioId: usuarioFeriasId ? Number(usuarioFeriasId) : null,
+        dataInicio: dataInicioFerias,
+        dataFim: dataFimFerias,
+        descricao: descricaoFerias.trim() || "Férias",
+      });
       mostrarAlerta("success", res.data?.message || "Período de férias cadastrado.");
       setDescricaoFerias("");
       await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao cadastrar férias:", err);
-      tratarErroAdmin(err, "Erro ao cadastrar período de férias.");
+      tratarErroAdmin(err, "Erro ao cadastrar período de férias.", "cadastrar_ferias");
     } finally {
       limparColdStartTimer();
       setSalvandoFerias(false);
@@ -1130,12 +1271,15 @@ function Admin() {
       );
 
       limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "remover_ferias", "sucesso", {
+        feriasId: Number(feriasId),
+      });
       mostrarAlerta("success", res.data?.message || "Período de férias removido.");
       await carregarDadosAdmin(true);
     } catch (err) {
       limparColdStartTimer();
       console.error("Erro ao remover férias:", err);
-      tratarErroAdmin(err, "Erro ao remover período de férias.");
+      tratarErroAdmin(err, "Erro ao remover período de férias.", "remover_ferias");
     } finally {
       limparColdStartTimer();
       setRemovendoFeriasId(null);

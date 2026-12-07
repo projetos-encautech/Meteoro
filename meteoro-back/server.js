@@ -93,6 +93,16 @@ const adminLimiter = rateLimit({
     message: { message: 'Muitas ações administrativas em sequência. Aguarde alguns instantes e tente novamente.' },
 });
 
+const logsLimiter = rateLimit({
+    windowMs: 1 * 60 * 1000,
+    max: 180,
+    keyGenerator: (req) =>
+        chavePorIpEIdentificador(req, parseIdPositivo(req.body?.usuarioId) || ''),
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { message: 'Limite de envio de logs atingido temporariamente.' },
+});
+
 const PORT = process.env.PORT || 8081;
 const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
 const DEPARTAMENTO_PADRAO = 'Geral';
@@ -1546,6 +1556,67 @@ app.get('/health', (req, res) => {
             jobs: estadoJobs,
         });
     });
+});
+
+app.post('/logs-usuario', logsLimiter, (req, res) => {
+    const body = req.body || {};
+    const usuarioIdLimpo = parseIdPositivo(body.usuarioId ?? body.UsuarioId);
+    const origemLimpa = String(body.origem ?? body.Origem ?? 'Frontend').trim().slice(0, 64) || 'Frontend';
+    const acaoLimpa = String(body.acao ?? body.Acao ?? '').trim().slice(0, 100);
+    const statusLimpo = String(body.status ?? body.Status ?? 'info').trim().slice(0, 32) || 'info';
+
+    if (!acaoLimpa) {
+        return res.status(400).json({ message: 'Informe a ação do log.' });
+    }
+
+    let detalhesObjeto = {};
+    if (body.detalhes && typeof body.detalhes === 'object' && !Array.isArray(body.detalhes)) {
+        detalhesObjeto = body.detalhes;
+    } else if (typeof body.detalhes === 'string' && body.detalhes.trim()) {
+        detalhesObjeto = { mensagem: body.detalhes.trim() };
+    }
+
+    let dataOcorrido = new Date();
+    if (body.ocorridoEm) {
+        const parsedDate = new Date(body.ocorridoEm);
+        if (!Number.isNaN(parsedDate.getTime())) {
+            dataOcorrido = parsedDate;
+        }
+    }
+
+    const detalhesJson = JSON.stringify(detalhesObjeto).slice(0, 4000);
+
+    console.log(
+        `[LOG_USUARIO] origem=${origemLimpa} | usuarioId=${usuarioIdLimpo || '-'} | acao=${acaoLimpa} | status=${statusLimpo} | detalhes=${detalhesJson}`
+    );
+
+    const sql = `
+        INSERT INTO LogsUsuario (UsuarioId, Origem, Acao, Status, Detalhes, OcorridoEm)
+        VALUES (?, ?, ?, ?, ?, ?)
+    `;
+
+    db.query(
+        sql,
+        [usuarioIdLimpo, origemLimpa, acaoLimpa, statusLimpo, detalhesJson, dataOcorrido],
+        (err, result) => {
+            if (err) {
+                if (err.code === 'ER_NO_SUCH_TABLE' || err.code === 'ER_BAD_FIELD_ERROR') {
+                    return res.status(201).json({
+                        registrado: true,
+                        persistidoEmBanco: false,
+                    });
+                }
+                console.error('Erro ao salvar log de usuário:', err.code || err.message);
+                return res.status(500).json({ message: 'Erro ao registrar log de usuário.' });
+            }
+
+            return res.status(201).json({
+                registrado: true,
+                persistidoEmBanco: true,
+                id: result?.insertId || null,
+            });
+        }
+    );
 });
 
 app.get('/config-minimo-ponto', (req, res) => {

@@ -107,6 +107,30 @@ function extrairIsAdmin(data) {
   return normalizarFlagAdmin(candidato) === "1";
 }
 
+function normalizarEmailLog(email) {
+  return String(email || "").trim().toLowerCase() || null;
+}
+
+function registrarLogAuth(acao, status = "info", detalhes = {}, usuarioId = null) {
+  const idSessao = usuarioId ?? obterUsuarioAtivoSessao();
+  const payload = {
+    ...(idSessao ? { usuarioId: Number(idSessao) } : {}),
+    origem: "FormLogin",
+    acao: String(acao),
+    status: String(status),
+    detalhes,
+    ocorridoEm: new Date().toISOString(),
+  };
+
+  console.info("[LOG_AUTH]", payload);
+
+  axios
+    .post(`${API_URL}/logs-usuario`, payload, { timeout: 5000 })
+    .catch(() => {
+      // Falha no envio do log não deve interromper o fluxo de autenticação
+    });
+}
+
 const theme = createTheme({
   palette: {
     mode: "light",
@@ -212,12 +236,21 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
     } else if (novoModo === "login" && emailReset) {
       setEmail((prev) => prev || emailReset);
     }
+    registrarLogAuth("trocar_modo_auth", "navegacao", {
+      modoAnterior: modo,
+      novoModo,
+      email: normalizarEmailLog(novoModo === "login" ? emailReset : email),
+    });
     setModo(novoModo);
   };
 
   const direcionarTrocaPrimeiroAcesso = useCallback(
     async (emailDestino, mensagemBase) => {
       if (desmontadoRef.current) return;
+      const emailLimpo = normalizarEmailLog(emailDestino);
+      registrarLogAuth("login_primeiro_acesso", "redirecionado_troca_senha", {
+        email: emailLimpo,
+      });
       setEmailReset(emailDestino);
       setCodigoReset("");
       setNovaSenha("");
@@ -229,14 +262,21 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
           { timeout: 15000 }
         );
         if (desmontadoRef.current) return;
+        registrarLogAuth("envio_codigo_primeiro_acesso", "sucesso", {
+          email: emailLimpo,
+        });
         mostrarAlerta(
           "info",
           mensagemBase ||
             codRes.data?.message ||
             "Primeiro acesso detectado: enviamos um código de 6 dígitos para o seu e-mail para cadastrar sua nova senha."
         );
-      } catch {
+      } catch (err) {
         if (desmontadoRef.current) return;
+        registrarLogAuth("envio_codigo_primeiro_acesso", "erro_api", {
+          email: emailLimpo,
+          status: err?.response?.status || null,
+        });
         mostrarAlerta(
           "warning",
           mensagemBase ||
@@ -251,13 +291,21 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
     event.preventDefault();
     if (autenticando) return;
 
+    const emailLimpo = normalizarEmailLog(email);
+
     if (!email.trim() || !senha) {
+      registrarLogAuth("login", "validacao_incompleta", {
+        email: emailLimpo,
+        temEmail: Boolean(email.trim()),
+        temSenha: Boolean(senha),
+      });
       mostrarAlerta("warning", "Preencha seu e-mail e sua senha.");
       return;
     }
 
     setAutenticando(true);
     setAlertOpen(false);
+    registrarLogAuth("login_iniciado", "tentativa", { email: emailLimpo });
     agendarAvisoColdStart();
 
     try {
@@ -276,6 +324,10 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
         resposta === "Informações incorretas" ||
         resposta?.error
       ) {
+        registrarLogAuth("login", "credenciais_invalidas", {
+          email: emailLimpo,
+          respostaInvalida: true,
+        });
         mostrarAlerta(
           "error",
           typeof resposta?.message === "string"
@@ -292,6 +344,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
 
       const idUsuario = extrairIdUsuario(resposta);
       if (idUsuario === null || idUsuario === undefined || String(idUsuario).trim() === "") {
+        registrarLogAuth("login", "erro_identificacao_usuario", { email: emailLimpo });
         mostrarAlerta("error", "Não foi possível identificar o usuário autenticado.");
         return;
       }
@@ -299,6 +352,16 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
       const flagAdmin = extrairIsAdmin(resposta);
       salvarUsuarioAtivoSessao(idUsuario, flagAdmin);
       setSenha("");
+
+      registrarLogAuth(
+        "login",
+        "sucesso",
+        {
+          email: emailLimpo,
+          isAdmin: flagAdmin,
+        },
+        idUsuario
+      );
 
       const callbackPosLogin = onAutenticado || onPresencaRegistrada;
       if (callbackPosLogin) {
@@ -312,27 +375,43 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
       console.error(err);
 
       const dataErr = err?.response?.data;
+      const statusErr = err?.response?.status || null;
+
       if (
-        err?.response?.status === 428 ||
+        statusErr === 428 ||
         dataErr?.primeiroLogin ||
         dataErr?.primeiro_login ||
         dataErr?.requiresPasswordChange
       ) {
         await direcionarTrocaPrimeiroAcesso(email.trim(), dataErr?.message);
-      } else if (err?.response?.status === 401 || err?.response?.status === 400) {
+      } else if (statusErr === 401 || statusErr === 400) {
+        registrarLogAuth("login", "credenciais_invalidas", {
+          email: emailLimpo,
+          status: statusErr,
+        });
         mostrarAlerta(
           "error",
           dataErr?.message || "E-mail ou senha incorretos. Verifique seus dados e tente novamente."
         );
-      } else if (err?.response?.status === 429) {
+      } else if (statusErr === 429) {
+        registrarLogAuth("login", "rate_limit", {
+          email: emailLimpo,
+          status: statusErr,
+        });
         mostrarAlerta(
           "warning",
           dataErr?.message ||
             "Muitas tentativas em sequência. Aguarde alguns minutos e tente novamente."
         );
       } else if (err?.code === "ECONNABORTED") {
+        registrarLogAuth("login", "timeout", { email: emailLimpo });
         mostrarAlerta("error", "O servidor demorou para responder. Tente novamente.");
       } else {
+        registrarLogAuth("login", "erro_conexao", {
+          email: emailLimpo,
+          status: statusErr,
+          message: dataErr?.message || err?.message || "Erro ao conectar com o servidor.",
+        });
         mostrarAlerta("error", "Erro ao conectar com o servidor.");
       }
     } finally {
@@ -347,13 +426,17 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
     event.preventDefault();
     if (enviandoReset) return;
 
+    const emailLimpo = normalizarEmailLog(emailReset);
+
     if (!emailReset.trim()) {
+      registrarLogAuth("solicitar_codigo_senha", "validacao_incompleta");
       mostrarAlerta("warning", "Digite seu e-mail para receber o código.");
       return;
     }
 
     setAlertOpen(false);
     setEnviandoReset(true);
+    registrarLogAuth("solicitar_codigo_senha_iniciado", "tentativa", { email: emailLimpo });
     agendarAvisoColdStart();
     try {
       const res = await axios.post(
@@ -363,11 +446,17 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
       );
       limparColdStartTimer();
       if (desmontadoRef.current) return;
+      registrarLogAuth("solicitar_codigo_senha", "sucesso", { email: emailLimpo });
       mostrarAlerta("success", res.data?.message || "Código enviado para o seu e-mail.");
       setModo("confirmar");
     } catch (err) {
       limparColdStartTimer();
       if (desmontadoRef.current) return;
+      registrarLogAuth("solicitar_codigo_senha", "erro_api", {
+        email: emailLimpo,
+        status: err?.response?.status || null,
+        message: err.response?.data?.message || err?.message || "Erro ao solicitar código.",
+      });
       mostrarAlerta("error", err.response?.data?.message || "Erro ao solicitar código.");
     } finally {
       limparColdStartTimer();
@@ -381,31 +470,42 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
     event.preventDefault();
     if (enviandoReset) return;
 
-    if (!emailReset.trim() || !codigoReset.trim() || !novaSenha) {
+    const emailLimpo = normalizarEmailLog(emailReset);
+    const codigoLimpo = codigoReset.trim();
+
+    if (!emailReset.trim() || !codigoLimpo || !novaSenha) {
+      registrarLogAuth("redefinir_senha", "validacao_incompleta", {
+        email: emailLimpo,
+        temCodigo: Boolean(codigoLimpo),
+        temNovaSenha: Boolean(novaSenha),
+      });
       mostrarAlerta("warning", "Preencha o e-mail, o código de 6 dígitos e a nova senha.");
       return;
     }
 
     if (novaSenha.length < 6) {
+      registrarLogAuth("redefinir_senha", "senha_curta", { email: emailLimpo });
       mostrarAlerta("warning", "A nova senha deve ter pelo menos 6 caracteres.");
       return;
     }
 
     setAlertOpen(false);
     setEnviandoReset(true);
+    registrarLogAuth("redefinir_senha_iniciado", "tentativa", { email: emailLimpo });
     agendarAvisoColdStart();
     try {
       const res = await axios.post(
         `${API_URL}/redefinir-senha`,
         {
           email: emailReset.trim(),
-          codigo: codigoReset.trim(),
+          codigo: codigoLimpo,
           novaSenha,
         },
         { timeout: 15000 }
       );
       limparColdStartTimer();
       if (desmontadoRef.current) return;
+      registrarLogAuth("redefinir_senha", "sucesso", { email: emailLimpo });
       mostrarAlerta("success", res.data?.message || "Senha alterada com sucesso!");
       setEmail(emailReset.trim());
       setCodigoReset("");
@@ -414,6 +514,11 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
     } catch (err) {
       limparColdStartTimer();
       if (desmontadoRef.current) return;
+      registrarLogAuth("redefinir_senha", "erro_api", {
+        email: emailLimpo,
+        status: err?.response?.status || null,
+        message: err.response?.data?.message || err?.message || "Erro ao redefinir senha.",
+      });
       mostrarAlerta("error", err.response?.data?.message || "Erro ao redefinir senha.");
     } finally {
       limparColdStartTimer();

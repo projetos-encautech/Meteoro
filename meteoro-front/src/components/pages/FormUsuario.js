@@ -56,6 +56,27 @@ const MAPA_DIA_EN_NUM = {
   Sat: 6,
 };
 
+function registrarLogUsuario(usuarioId, acao, status = "info", detalhes = {}) {
+  if (!usuarioId || !acao) return;
+
+  const payload = {
+    usuarioId: Number(usuarioId),
+    origem: "FormUsuario",
+    acao: String(acao),
+    status: String(status),
+    detalhes,
+    ocorridoEm: new Date().toISOString(),
+  };
+
+  console.info("[LOG_USUARIO]", payload);
+
+  axios
+    .post(`${API_URL}/logs-usuario`, payload, { timeout: 5000 })
+    .catch(() => {
+      // Falha no envio do log não deve interromper o fluxo do usuário
+    });
+}
+
 function horaHHMMParaMin(str) {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(str || "").trim());
   if (!m) return null;
@@ -392,23 +413,29 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     fetchEstadoUsuario();
   }, [fetchEstadoUsuario, atualizacaoKey]);
 
-  async function verificarLocalizacaoSede(acaoDescricao) {
+  async function verificarLocalizacaoSede(acaoDescricao, idLogUsuario) {
     if (!navigator.geolocation) {
+      registrarLogUsuario(idLogUsuario, `geolocalizacao_${acaoDescricao}`, "erro", {
+        motivo: "NO_GEO",
+      });
       throw { tipo: "NO_GEO" };
     }
     const position = await obterPosicaoComFallback();
     const { latitude, longitude, accuracy } = position.coords;
     const avaliacao = avaliarLocaisUsuario(latitude, longitude, locaisPermitidos);
 
-    console.debug("[GEO_PONTO]", {
-      acao: acaoDescricao,
-      latitude,
-      longitude,
-      accuracy: typeof accuracy === "number" ? Math.round(accuracy) : null,
-      permitido: avaliacao.permitido,
-      distancia: avaliacao.distancia,
-      local: avaliacao.local?.Nome || avaliacao.localMaisProximo?.Nome || null,
-    });
+    registrarLogUsuario(
+      idLogUsuario,
+      `geolocalizacao_${acaoDescricao}`,
+      avaliacao.permitido ? "ok" : "bloqueado",
+      {
+        latitude,
+        longitude,
+        accuracy: typeof accuracy === "number" ? Math.round(accuracy) : null,
+        distancia: avaliacao.distancia,
+        local: avaliacao.local?.Nome || avaliacao.localMaisProximo?.Nome || null,
+      }
+    );
 
     if (!avaliacao.permitido) {
       const margemGps =
@@ -440,8 +467,12 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     if (pontoAberto || processandoAcao) return;
 
     fecharAlerta();
+    registrarLogUsuario(idAlvo, "abrir_ponto_iniciado", "tentativa");
 
     if (!verificarExpedienteAgora(expedienteConfig)) {
+      registrarLogUsuario(idAlvo, "abrir_ponto", "bloqueado_expediente", {
+        expediente: expedienteConfig.resumo || EXPEDIENTE_PADRAO.resumo,
+      });
       mostrarAlerta(
         "warning",
         `Registro de ponto permitido apenas ${expedienteConfig.resumo || EXPEDIENTE_PADRAO.resumo}.`
@@ -453,7 +484,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     setEtapaAcao("gps");
 
     try {
-      const { accuracy, local, coords } = await verificarLocalizacaoSede("abrir o ponto");
+      const { accuracy, local, coords } = await verificarLocalizacaoSede("abrir o ponto", idAlvo);
       if (desmontadoRef.current) return;
 
       setEtapaAcao("api");
@@ -472,6 +503,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
       if (desmontadoRef.current) return;
 
       if (res.data === "Informações incorretas") {
+        registrarLogUsuario(idAlvo, "abrir_ponto", "erro_sessao");
         mostrarAlerta("error", "Não foi possível abrir o ponto com o usuário da sessão.");
         return;
       }
@@ -481,6 +513,11 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
           ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
           : "";
       const nomeLocalTexto = local?.Nome ? ` (${local.Nome})` : "";
+
+      registrarLogUsuario(idAlvo, "abrir_ponto", "sucesso", {
+        local: local?.Nome || null,
+        accuracy: typeof accuracy === "number" ? Math.round(accuracy) : null,
+      });
 
       mostrarAlerta("success", `Ponto aberto com sucesso${nomeLocalTexto}!${avisoPrecisao}`);
       await fetchEstadoUsuario();
@@ -494,9 +531,14 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
       } else if (err?.tipo === "FORA_DA_SEDE") {
         mostrarAlerta("warning", err.mensagem);
       } else if (err && typeof err.code === "number") {
+        registrarLogUsuario(idAlvo, "abrir_ponto_gps", "erro", { code: err.code, message: err.message });
         mostrarAlerta("error", obterMensagemErroGeolocalizacao(err, "abrir o ponto"));
       } else {
         const dataErr = err?.response?.data;
+        registrarLogUsuario(idAlvo, "abrir_ponto", "erro_api", {
+          status: err?.response?.status || null,
+          message: dataErr?.message || err?.message || "Erro desconhecido",
+        });
         if (err?.response?.status === 409) {
           mostrarAlerta("info", dataErr?.message || "Você já possui um ponto aberto no momento.");
           await fetchEstadoUsuario();
@@ -557,6 +599,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
         if (desmontadoRef.current) return;
 
         if (res.data === "Informações incorretas") {
+          registrarLogUsuario(idAlvo, "fechar_ponto", "ja_encerrado", { descartarHoras });
           await fetchEstadoUsuario();
           if (onPontoAlterado) onPontoAlterado("fechado");
           mostrarAlerta("info", "Seu ponto já havia sido encerrado. O status foi sincronizado.");
@@ -567,6 +610,11 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
           typeof accuracy === "number" && accuracy > ALERTA_PRECISAO_METROS
             ? ` (Nota: precisão do GPS estava em ±${Math.round(accuracy)}m.)`
             : "";
+
+        registrarLogUsuario(idAlvo, "fechar_ponto", "sucesso", {
+          descartarHoras,
+          minimoAplicado,
+        });
 
         if (descartarHoras) {
           mostrarAlerta(
@@ -591,6 +639,9 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
             err.response.data?.tempoMinimoMinutos,
             minimoAplicado
           );
+          registrarLogUsuario(idAlvo, "fechar_ponto_abaixo_minimo", "confirmacao_solicitada", {
+            minimoServidor: minsServidor,
+          });
           setMinimoPontoMinutos(minsServidor);
           setDialogMinimo({
             open: true,
@@ -606,6 +657,12 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
           err?.code === "ECONNABORTED"
             ? "O servidor demorou para responder ao encerrar o ponto. Tente novamente."
             : err?.response?.data?.message || "Erro ao registrar saída.";
+
+        registrarLogUsuario(idAlvo, "fechar_ponto", "erro_api", {
+          status: err?.response?.status || null,
+          descartarHoras,
+          message: msgServidor,
+        });
         mostrarAlerta("error", msgServidor);
       } finally {
         limparColdStartTimer();
@@ -634,11 +691,12 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     if (!idAlvo || !pontoAberto || processandoAcao) return;
 
     fecharAlerta();
+    registrarLogUsuario(idAlvo, "fechar_ponto_iniciado", "tentativa");
     setProcessandoAcao(true);
     setEtapaAcao("gps");
 
     try {
-      const { accuracy, coords } = await verificarLocalizacaoSede("fechar o ponto");
+      const { accuracy, coords } = await verificarLocalizacaoSede("fechar o ponto", idAlvo);
       if (desmontadoRef.current) return;
 
       const segundosDecorridos = calcularSegundosDesdeEntrada(membroAberto?.Entrada);
@@ -647,6 +705,10 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
         segundosDecorridos !== null &&
         segundosDecorridos < minimoPontoSegundos
       ) {
+        registrarLogUsuario(idAlvo, "fechar_ponto_abaixo_minimo", "confirmacao_solicitada", {
+          segundosDecorridos,
+          minimoPontoSegundos,
+        });
         setProcessandoAcao(false);
         setEtapaAcao("");
         setDialogMinimo({
@@ -676,6 +738,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
       } else if (err?.tipo === "FORA_DA_SEDE") {
         mostrarAlerta("warning", err.mensagem);
       } else if (err && typeof err.code === "number") {
+        registrarLogUsuario(idAlvo, "fechar_ponto_gps", "erro", { code: err.code, message: err.message });
         mostrarAlerta("error", obterMensagemErroGeolocalizacao(err, "fechar o ponto"));
       } else {
         mostrarAlerta("error", "Erro ao verificar localização para fechar o ponto.");
@@ -686,7 +749,12 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   }
 
   function handleContinuarPontoAberto() {
+    const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
     const minsDialog = dialogMinimo.minimoMinutos ?? minimoPontoMinutos;
+    registrarLogUsuario(idAlvo, "fechar_ponto_abaixo_minimo", "mantido_aberto", {
+      segundosDecorridos: dialogMinimo.segundosDecorridos,
+      minimoMinutos: minsDialog,
+    });
     setDialogMinimo((prev) => ({ ...prev, open: false }));
     mostrarAlerta(
       "info",
@@ -695,7 +763,12 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   }
 
   async function handleConfirmarFecharSemHoras() {
+    const idAlvo = obterUsuarioAtivoSessao() || usuarioAtivoId;
     const dadosDialog = { ...dialogMinimo };
+    registrarLogUsuario(idAlvo, "fechar_ponto_abaixo_minimo", "descartar_horas_confirmado", {
+      segundosDecorridos: dadosDialog.segundosDecorridos,
+      minimoMinutos: dadosDialog.minimoMinutos ?? minimoPontoMinutos,
+    });
     setDialogMinimo((prev) => ({ ...prev, open: false }));
     await enviarFechamentoParaApi({
       descartarHoras: true,

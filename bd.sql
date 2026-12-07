@@ -61,6 +61,23 @@ CREATE TABLE IF NOT EXISTS LocaisPermitidos (
     AtualizadoEm TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS LogsUsuario (
+    Id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    UsuarioId INT NULL,
+    Origem VARCHAR(64) NOT NULL,
+    Acao VARCHAR(100) NOT NULL,
+    Status VARCHAR(32) NOT NULL DEFAULT 'info',
+    Detalhes JSON NULL,
+    OcorridoEm DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CriadoEm DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_logs_usuario_id (UsuarioId),
+    INDEX idx_logs_ocorrido_em (OcorridoEm),
+    CONSTRAINT fk_logs_usuario
+        FOREIGN KEY (UsuarioId) REFERENCES Usuario(Id)
+        ON DELETE SET NULL
+        ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS SemanasMeta (
     semana_inicio DATE NOT NULL PRIMARY KEY,
     meta_horas INT NOT NULL DEFAULT 4,
