@@ -44,12 +44,29 @@ const emailLimiter = rateLimit({
     message: { message: 'Muitas solicitações de código. Aguarde 15 minutos e tente novamente.' },
 });
 
-const authLimiter = rateLimit({
+const loginLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 10,
+    max: 15,
+    skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { message: 'Muitas tentativas em sequência. Aguarde 15 minutos antes de tentar novamente.' },
+    message: { message: 'Muitas tentativas de acesso em sequência. Aguarde 15 minutos antes de tentar novamente.' },
+});
+
+const pontoLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    max: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { message: 'Muitas requisições de ponto em sequência. Aguarde alguns instantes e tente novamente.' },
+});
+
+const adminLimiter = rateLimit({
+    windowMs: 5 * 60 * 1000,
+    max: 120,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { message: 'Muitas ações administrativas em sequência. Aguarde alguns instantes e tente novamente.' },
 });
 
 const PORT = process.env.PORT || 8081;
@@ -1617,7 +1634,7 @@ app.post('/esqueci-senha', emailLimiter, (req, res) => {
     );
 });
 
-app.post('/redefinir-senha', authLimiter, async (req, res) => {
+app.post('/redefinir-senha', loginLimiter, async (req, res) => {
     const { email, codigo, novaSenha } = req.body || {};
 
     if (!email || !codigo || !novaSenha) {
@@ -1691,7 +1708,7 @@ app.post('/redefinir-senha', authLimiter, async (req, res) => {
     }
 });
 
-app.post('/login', authLimiter, (req, res) => {
+app.post('/login', loginLimiter, (req, res) => {
     const emailNormalizado = normalizarEmail(req.body?.email);
     const senha = req.body?.senha;
 
@@ -1738,7 +1755,7 @@ app.post('/login', authLimiter, (req, res) => {
     });
 });
 
-app.post('/marcar-presenca', authLimiter, async (req, res) => {
+app.post('/marcar-presenca', pontoLimiter, async (req, res) => {
     const idSessao = parseIdPositivo(req.body?.Id);
     const emailNormalizado = normalizarEmail(req.body?.email);
     const senha = req.body?.senha;
@@ -2024,7 +2041,7 @@ app.get('/ranking-membros', (req, res) => {
     });
 });
 
-app.post('/admin/config-minimo-ponto', authLimiter, (req, res) => {
+app.post('/admin/config-minimo-ponto', adminLimiter, (req, res) => {
     const { tempoMinimoMinutos } = req.body || {};
     const num = Number(tempoMinimoMinutos);
 
@@ -2063,7 +2080,7 @@ app.post('/admin/config-minimo-ponto', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/config-funcionamento', authLimiter, (req, res) => {
+app.post('/admin/config-funcionamento', adminLimiter, (req, res) => {
     const { diasSemana, horaInicio, horaFim } = req.body || {};
     const diasLimpos = normalizarDiasSemana(diasSemana);
     const inicioLimpo = normalizarHoraHHMM(horaInicio);
@@ -2128,7 +2145,7 @@ app.post('/admin/config-funcionamento', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/locais/listar', authLimiter, (req, res) => {
+app.post('/admin/locais/listar', adminLimiter, (req, res) => {
     autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
@@ -2175,7 +2192,7 @@ app.post('/admin/locais/listar', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/locais/criar', authLimiter, (req, res) => {
+app.post('/admin/locais/criar', adminLimiter, (req, res) => {
     const { nome, latitude, longitude, raioMetros, ativo = 1 } = req.body || {};
 
     const nomeLimpo = String(nome || '').trim();
@@ -2222,7 +2239,7 @@ app.post('/admin/locais/criar', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/locais/editar', authLimiter, (req, res) => {
+app.post('/admin/locais/editar', adminLimiter, (req, res) => {
     const { localId, nome, latitude, longitude, raioMetros, ativo = 1 } = req.body || {};
 
     const idLimpo = parseIdPositivo(localId);
@@ -2274,7 +2291,7 @@ app.post('/admin/locais/editar', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/locais/excluir', authLimiter, (req, res) => {
+app.post('/admin/locais/excluir', adminLimiter, (req, res) => {
     const { localId } = req.body || {};
     const idLimpo = parseIdPositivo(localId);
 
@@ -2304,7 +2321,7 @@ app.post('/admin/locais/excluir', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/resumo-dia', authLimiter, (req, res) => {
+app.post('/admin/resumo-dia', adminLimiter, (req, res) => {
     autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) {
             return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
@@ -2344,7 +2361,7 @@ app.post('/admin/resumo-dia', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
+app.post('/admin/fechar-ponto', adminLimiter, (req, res) => {
     const { usuarioId, contabilizarHoras = false } = req.body || {};
     const idUsuarioLimpo = parseIdPositivo(usuarioId);
 
@@ -2428,7 +2445,7 @@ app.post('/admin/fechar-ponto', authLimiter, (req, res) => {
     }, { usuarioIdEhAlvo: true });
 });
 
-app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
+app.post('/admin/ajustar-horas', adminLimiter, (req, res) => {
     const { usuarioId, horas, modo = 'definir' } = req.body || {};
     const idUsuarioLimpo = parseIdPositivo(usuarioId);
     const horaNormalizada = validarFormatoHoraHHMMSS(horas);
@@ -2534,7 +2551,7 @@ app.post('/admin/ajustar-horas', authLimiter, (req, res) => {
     }, { usuarioIdEhAlvo: true });
 });
 
-app.post('/admin/zerar-horas', authLimiter, (req, res) => {
+app.post('/admin/zerar-horas', adminLimiter, (req, res) => {
     const { usuarioId } = req.body || {};
 
     autenticarAdmin(req.body, async (authErr, admin) => {
@@ -2603,7 +2620,7 @@ app.post('/admin/zerar-horas', authLimiter, (req, res) => {
     }, { usuarioIdEhAlvo: true });
 });
 
-app.post('/admin/configurar-semana', authLimiter, (req, res) => {
+app.post('/admin/configurar-semana', adminLimiter, (req, res) => {
     const { semanaInicio, metaHoras, motivo } = req.body || {};
     const metasPermitidas = [0, 1, 2, 3, 4];
     const metaNumero = Number(metaHoras);
@@ -2639,7 +2656,7 @@ app.post('/admin/configurar-semana', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/ferias', authLimiter, (req, res) => {
+app.post('/admin/ferias', adminLimiter, (req, res) => {
     const { usuarioId, dataInicio, dataFim, descricao } = req.body || {};
 
     if (!dataInicio || !dataFim || !/^\d{4}-\d{2}-\d{2}$/.test(dataInicio) || !/^\d{4}-\d{2}-\d{2}$/.test(dataFim)) {
@@ -2684,7 +2701,7 @@ app.post('/admin/ferias', authLimiter, (req, res) => {
     }, { usuarioIdEhAlvo: true });
 });
 
-app.post('/admin/listar-configuracoes', authLimiter, (req, res) => {
+app.post('/admin/listar-configuracoes', adminLimiter, (req, res) => {
     autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
@@ -2713,7 +2730,7 @@ app.post('/admin/listar-configuracoes', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/remover-ferias', authLimiter, (req, res) => {
+app.post('/admin/remover-ferias', adminLimiter, (req, res) => {
     const { feriasId } = req.body || {};
     const idFeriasLimpo = parseIdPositivo(feriasId);
 
@@ -2733,7 +2750,7 @@ app.post('/admin/remover-ferias', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
+app.post('/admin/usuarios/listar', adminLimiter, (req, res) => {
     autenticarAdmin(req.body, (authErr, admin) => {
         if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
         if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
@@ -2757,7 +2774,7 @@ app.post('/admin/usuarios/listar', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
+app.post('/admin/usuarios/criar', adminLimiter, (req, res) => {
     const { nome, email, cargo, senha, isAdmin = 0, primeiroLogin = 1 } = req.body || {};
 
     const nomeLimpo = String(nome || '').trim();
@@ -2821,7 +2838,7 @@ app.post('/admin/usuarios/criar', authLimiter, (req, res) => {
     });
 });
 
-app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
+app.post('/admin/usuarios/editar', adminLimiter, (req, res) => {
     const { usuarioId, nome, email, cargo, senha, isAdmin, primeiroLogin } = req.body || {};
 
     const idLimpo = parseIdPositivo(usuarioId);
@@ -2891,7 +2908,7 @@ app.post('/admin/usuarios/editar', authLimiter, (req, res) => {
     }, { usuarioIdEhAlvo: true });
 });
 
-app.post('/admin/usuarios/excluir', authLimiter, (req, res) => {
+app.post('/admin/usuarios/excluir', adminLimiter, (req, res) => {
     const { usuarioId } = req.body || {};
     const idLimpo = parseIdPositivo(usuarioId);
 
