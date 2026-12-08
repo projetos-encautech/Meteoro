@@ -1,3 +1,4 @@
+require('dotenv').config();
 const express = require('express');
 const mysql = require('mysql2');
 const cors = require('cors');
@@ -5,6 +6,62 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const axios = require('axios');
 const { rateLimit, ipKeyGenerator } = require('express-rate-limit');
+
+// ============================================================================
+// 1. CONSTANTES E CONFIGURAÇÕES DO AMBIENTE
+// ============================================================================
+
+const PORT = process.env.PORT || 8081;
+const FUSO_BRASILIA = 'America/Sao_Paulo';
+const DEPARTAMENTO_PADRAO = 'Geral';
+const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
+const SEDE_LAT_PADRAO = -21.533;
+const SEDE_LNG_PADRAO = -42.635;
+const RAIO_PERMITIDO_METROS_PADRAO = 150;
+const ATRASO_EMAIL_ENCERRAMENTO_MINUTOS = 5;
+const RETENTION_LOGS_DIAS = 1;
+const LOTE_LIMPEZA_LOGS = 1000;
+
+const EXPEDIENTE_PADRAO = {
+    diasSemana: [1, 2, 3, 4, 5],
+    horaInicio: '07:00',
+    horaFim: '19:00',
+};
+
+const NOMES_DIAS_SEMANA = {
+    0: 'Domingo',
+    1: 'Segunda-feira',
+    2: 'Terça-feira',
+    3: 'Quarta-feira',
+    4: 'Quinta-feira',
+    5: 'Sexta-feira',
+    6: 'Sábado',
+};
+
+const MAPA_DIA_SEMANA_EN_PARA_NUM = {
+    Sun: 0,
+    Mon: 1,
+    Tue: 2,
+    Wed: 3,
+    Thu: 4,
+    Fri: 5,
+    Sat: 6,
+};
+
+const ALLOWED_ORIGINS = [
+    'https://meteoro-3qa.pages.dev',
+    'http://localhost:3000',
+    'http://localhost:5173',
+];
+
+const BREVO_API_KEY = process.env.BREVO_API_KEY;
+const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
+const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || 'Meteoro - Encautech';
+const GP_REPORT_EMAIL = process.env.GP_REPORT_EMAIL || 'gp@encautech.com';
+
+// ============================================================================
+// 2. INICIALIZAÇÃO DO APP, BANCO (TIDB) E RATE LIMITERS
+// ============================================================================
 
 const app = express();
 
@@ -17,16 +74,10 @@ app.use((req, res, next) => {
     next();
 });
 
-const allowedOrigins = [
-    'https://meteoro-3qa.pages.dev',
-    'http://localhost:3000',
-    'http://localhost:5173',
-];
-
 app.use(
     cors({
         origin: (origin, callback) => {
-            if (!origin || allowedOrigins.includes(origin)) {
+            if (!origin || ALLOWED_ORIGINS.includes(origin)) {
                 return callback(null, true);
             }
             return callback(new Error('Origem não autorizada pelo CORS.'));
@@ -35,6 +86,24 @@ app.use(
 );
 
 app.use(express.json({ limit: '50kb' }));
+
+const db = mysql.createPool({
+    host: process.env.DB_HOST,
+    port: Number(process.env.DB_PORT) || 4000,
+    user: process.env.DB_USER,
+    password: process.env.DB_PASSWORD,
+    database: process.env.DB_NAME || 'meteoro',
+    timezone: 'Z',
+    waitForConnections: true,
+    connectionLimit: 10,
+    queueLimit: 0,
+    enableKeepAlive: true,
+    keepAliveInitialDelay: 10000,
+    ssl: {
+        minVersion: 'TLSv1.2',
+        rejectUnauthorized: true,
+    },
+});
 
 function chavePorIpEIdentificador(req, extra = '') {
     const ip = ipKeyGenerator(req);
@@ -103,55 +172,8 @@ const logsLimiter = rateLimit({
     message: { message: 'Limite de envio de logs atingido temporariamente.' },
 });
 
-const PORT = process.env.PORT || 8081;
-const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
-const DEPARTAMENTO_PADRAO = 'Geral';
-const SEDE_LAT_PADRAO = -21.533;
-const SEDE_LNG_PADRAO = -42.635;
-const RAIO_PERMITIDO_METROS_PADRAO = 150;
-const ATRASO_EMAIL_ENCERRAMENTO_MINUTOS = 5;
-
-// Padrão: Segunda (1) a Sexta (5), das 07:00 às 19:00 (America/Sao_Paulo)
-const EXPEDIENTE_PADRAO = {
-    diasSemana: [1, 2, 3, 4, 5],
-    horaInicio: '07:00',
-    horaFim: '19:00',
-};
-
-const NOMES_DIAS_SEMANA = {
-    0: 'Domingo',
-    1: 'Segunda-feira',
-    2: 'Terça-feira',
-    3: 'Quarta-feira',
-    4: 'Quinta-feira',
-    5: 'Sexta-feira',
-    6: 'Sábado',
-};
-
-const BREVO_API_KEY = process.env.BREVO_API_KEY;
-const BREVO_SENDER_EMAIL = process.env.BREVO_SENDER_EMAIL || 'Diretoria.Projetos@encautech.com';
-const BREVO_SENDER_NAME = process.env.BREVO_SENDER_NAME || 'Meteoro - Encautech';
-const GP_REPORT_EMAIL = process.env.GP_REPORT_EMAIL || 'gp@encautech.com';
-
-const db = mysql.createPool({
-    host: process.env.DB_HOST,
-    port: Number(process.env.DB_PORT) || 4000,
-    user: process.env.DB_USER,
-    password: process.env.DB_PASSWORD,
-    database: process.env.DB_NAME || 'meteoro',
-    timezone: 'Z',
-    waitForConnections: true,
-    connectionLimit: 10,
-    queueLimit: 0,
-    enableKeepAlive: true,
-    keepAliveInitialDelay: 10000,
-    ssl: {
-        minVersion: 'TLSv1.2',
-        rejectUnauthorized: true
-    }
-});
-
 const estadoJobs = {
+    limpezaLogs1Dia: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
     limpezaExpirados: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
     metasSemanais: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
     avisosPendenciaEncerramento: { ultimaExecucao: null, ok: null, detalhe: 'pendente' },
@@ -166,6 +188,35 @@ function atualizarEstadoJob(nomeJob, ok, detalhe = '') {
         detalhe,
     };
 }
+
+db.on('error', (err) => {
+    console.error('Erro no pool do banco de dados:', err.code || err.message, err);
+});
+
+db.query('SELECT 1', (err) => {
+    if (err) {
+        console.error('Erro ao conectar ao banco de dados:', err);
+        return;
+    }
+    console.log('Conectado ao banco de dados TiDB com sucesso!');
+});
+
+process.on('uncaughtException', (err) => {
+    const transientCodes = ['PROTOCOL_CONNECTION_LOST', 'ECONNRESET', 'ETIMEDOUT'];
+    if (err && transientCodes.includes(err.code)) {
+        console.warn('Queda transitória de conexão capturada e tratada:', err.code);
+        return;
+    }
+    console.error('Exceção não tratada:', err);
+});
+
+process.on('unhandledRejection', (reason) => {
+    console.error('Promise rejeitada sem tratamento:', reason);
+});
+
+// ============================================================================
+// 3. FUNÇÕES UTILITÁRIAS E DE ACESSO A DADOS
+// ============================================================================
 
 function executarEmTransacao(workFn) {
     return new Promise((resolve, reject) => {
@@ -210,31 +261,6 @@ function executarEmTransacao(workFn) {
     });
 }
 
-db.on('error', (err) => {
-    console.error('Erro no pool do banco de dados:', err.code || err.message, err);
-});
-
-db.query('SELECT 1', (err) => {
-    if (err) {
-        console.error('Erro ao conectar ao banco de dados:', err);
-        return;
-    }
-    console.log('Conectado ao banco de dados TiDB com sucesso!');
-});
-
-process.on('uncaughtException', (err) => {
-    const transientCodes = ['PROTOCOL_CONNECTION_LOST', 'ECONNRESET', 'ETIMEDOUT'];
-    if (err && transientCodes.includes(err.code)) {
-        console.warn('Queda transitória de conexão capturada e tratada:', err.code);
-        return;
-    }
-    console.error('Exceção não tratada:', err);
-});
-
-process.on('unhandledRejection', (reason) => {
-    console.error('Promise rejeitada sem tratamento:', reason);
-});
-
 function parseIdPositivo(valor) {
     if (valor === null || valor === undefined || valor === '') return null;
     const num = Number(valor);
@@ -275,14 +301,13 @@ function horaHHMMParaMinutos(horaStr) {
 
 function normalizarDiasSemana(dias) {
     if (!Array.isArray(dias)) return null;
-    const unicos = Array.from(
+    return Array.from(
         new Set(
             dias
                 .map((d) => Number(d))
                 .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
         )
     ).sort((a, b) => a - b);
-    return unicos;
 }
 
 function formatarResumoExpediente(expediente) {
@@ -478,6 +503,14 @@ function horaHHMMSSParaSegundos(valor) {
     return partes[0] * 3600 + partes[1] * 60 + partes[2];
 }
 
+function formatarSegundosParaHHMMSS(totalSegundos) {
+    const segs = Math.max(0, Math.floor(Number(totalSegundos) || 0));
+    const h = Math.floor(segs / 3600);
+    const m = Math.floor((segs % 3600) / 60);
+    const s = segs % 60;
+    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 function calcularDiferencaSegundos(inicio, fim, maxHoras = 12) {
     const tInicio = new Date(inicio).getTime();
     const tFim = new Date(fim).getTime();
@@ -492,20 +525,10 @@ function calcularDiferencaHHMMSS(inicio, fim, maxHoras = 12) {
     return formatarSegundosParaHHMMSS(diffSegundos);
 }
 
-const MAPA_DIA_SEMANA_EN_PARA_NUM = {
-    Sun: 0,
-    Mon: 1,
-    Tue: 2,
-    Wed: 3,
-    Thu: 4,
-    Fri: 5,
-    Sat: 6,
-};
-
 function obterAgoraBrasilia() {
     const agoraUtc = new Date();
     const partes = new Intl.DateTimeFormat('en-US', {
-        timeZone: 'America/Sao_Paulo',
+        timeZone: FUSO_BRASILIA,
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
@@ -553,7 +576,6 @@ function jaPassouDoHorarioFimHoje(config = EXPEDIENTE_PADRAO, offsetMinutos = 0)
     const minAlvo = minFimBase + Number(offsetMinutos || 0);
     const minAtual = hora * 60 + minuto;
 
-    // Caso o alvo ultrapasse 23:59 (1440 min), a janela ocorre nas primeiras horas do dia seguinte
     if (minAlvo >= 1440) {
         return minAtual >= (minAlvo % 1440) && minAtual < minFimBase;
     }
@@ -563,7 +585,6 @@ function jaPassouDoHorarioFimHoje(config = EXPEDIENTE_PADRAO, offsetMinutos = 0)
 function obterUltimoDiaFuncionamentoSemana(config = EXPEDIENTE_PADRAO) {
     const dias = normalizarDiasSemana(config?.diasSemana) || EXPEDIENTE_PADRAO.diasSemana;
     if (dias.length === 0) return 5;
-    // Se incluir domingo (0) e houver outros dias (ex.: seg–dom), domingo encerra a semana
     if (dias.includes(0) && dias.length > 1) return 0;
     return dias[dias.length - 1];
 }
@@ -592,7 +613,7 @@ function ehHorarioResetDomingo() {
 function formatarEntradaBrasilia(dataEntrada) {
     try {
         return new Intl.DateTimeFormat('pt-BR', {
-            timeZone: 'America/Sao_Paulo',
+            timeZone: FUSO_BRASILIA,
             dateStyle: 'short',
             timeStyle: 'short',
         }).format(new Date(dataEntrada));
@@ -610,7 +631,7 @@ function formatarDataBR(dataIso) {
 // América/São Paulo é UTC-3 (00:00:00 -03:00 = 03:00:00 UTC)
 function obterIntervaloSemanaBrasilia(dataReferencia = new Date()) {
     const partes = new Intl.DateTimeFormat('en-CA', {
-        timeZone: 'America/Sao_Paulo',
+        timeZone: FUSO_BRASILIA,
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',
@@ -651,14 +672,6 @@ function obterIntervaloSemanaBrasilia(dataReferencia = new Date()) {
         inicioHojeUtc,
         fimHojeUtc,
     };
-}
-
-function formatarSegundosParaHHMMSS(totalSegundos) {
-    const segs = Math.max(0, Math.floor(Number(totalSegundos) || 0));
-    const h = Math.floor(segs / 3600);
-    const m = Math.floor((segs % 3600) / 60);
-    const s = segs % 60;
-    return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 function autenticarAdmin(reqBody, callback, opcoes = {}) {
@@ -899,8 +912,8 @@ function buscarDadosSemanaisMembros(callback) {
         hojeStr,
     ];
 
-    const processarRows = (data) => {
-        const resultado = (data || [])
+    const processarRows = (data) =>
+        (data || [])
             .map((row) => {
                 const emFerias = Number(row.em_ferias) === 1;
                 const metaHoras = emFerias ? 0 : Number(row.meta_configurada ?? 4);
@@ -954,9 +967,6 @@ function buscarDadosSemanaisMembros(callback) {
             })
             .map(({ _segundos_totais, ...item }) => item);
 
-        return resultado;
-    };
-
     db.query(sqlComAjuste, paramsConsulta, (err, data) => {
         if (err) {
             if (err.code === 'ER_BAD_FIELD_ERROR') {
@@ -971,6 +981,58 @@ function buscarDadosSemanaisMembros(callback) {
         }
 
         return callback(null, processarRows(data));
+    });
+}
+
+// ============================================================================
+// 4. JOBS AGENDADOS E LIMPEZA DE LOGS (> 1 DIA) NO TIDB
+// ============================================================================
+
+let limpezaLogsEmAndamento = false;
+
+function limparLogsAntigos(callback, totalAcumulado = 0) {
+    if (totalAcumulado === 0 && limpezaLogsEmAndamento) {
+        if (callback) callback(null, 0);
+        return;
+    }
+
+    if (totalAcumulado === 0) {
+        limpezaLogsEmAndamento = true;
+    }
+
+    const sqlLimpar = `
+        DELETE FROM LogsUsuario
+        WHERE COALESCE(OcorridoEm, CriadoEm) < DATE_SUB(NOW(), INTERVAL ? DAY)
+        LIMIT ?
+    `;
+
+    db.query(sqlLimpar, [RETENTION_LOGS_DIAS, LOTE_LIMPEZA_LOGS], (err, result) => {
+        if (err) {
+            limpezaLogsEmAndamento = false;
+            if (err.code === 'ER_NO_SUCH_TABLE' || err.code === 'ER_BAD_FIELD_ERROR') {
+                atualizarEstadoJob('limpezaLogs1Dia', true, 'tabela_indisponivel');
+                if (callback) callback(null, totalAcumulado);
+                return;
+            }
+            console.error('Erro ao limpar logs antigos (> 1 dia):', err.code || err.message);
+            atualizarEstadoJob('limpezaLogs1Dia', false, err.code || err.message);
+            if (callback) callback(err, totalAcumulado);
+            return;
+        }
+
+        const removidosLote = Number(result?.affectedRows || 0);
+        const novoTotal = totalAcumulado + removidosLote;
+
+        if (removidosLote === LOTE_LIMPEZA_LOGS) {
+            return limparLogsAntigos(callback, novoTotal);
+        }
+
+        limpezaLogsEmAndamento = false;
+        if (novoTotal > 0) {
+            console.info(`[LOGS] ${novoTotal} log(s) com mais de ${RETENTION_LOGS_DIAS} dia removido(s).`);
+        }
+        atualizarEstadoJob('limpezaLogs1Dia', true, `removidos=${novoTotal}`);
+        if (callback) callback(null, novoTotal);
     });
 }
 
@@ -1382,7 +1444,6 @@ async function verificarEResetarHorasDomingo(callback) {
 
 let limpezaEmAndamento = false;
 
-// Fecha pontos expirados no horário de fim configurado; envia e-mail 5 minutos após o fim
 function limparPontosExpirados(callback) {
     if (limpezaEmAndamento) {
         if (callback) callback();
@@ -1532,6 +1593,10 @@ function limparPontosExpirados(callback) {
     });
 }
 
+// ============================================================================
+// 5. ROTAS PÚBLICAS, AUTENTICAÇÃO, PONTO E LOGS
+// ============================================================================
+
 app.get('/health', (req, res) => {
     db.query('SELECT 1', (err) => {
         if (err) {
@@ -1540,11 +1605,13 @@ app.get('/health', (req, res) => {
         }
         obterConfigExpediente((_, expedienteCfg) => {
             const expediente = expedienteCfg || EXPEDIENTE_PADRAO;
-            limparPontosExpirados(() => {
-                verificarENotificarMetasSemanais(() => {
-                    verificarEEnviarAvisosPendenciaEncerramento(expediente, () => {
-                        verificarEEnviarRelatorioEncerramentoGP(expediente, () => {
-                            verificarEResetarHorasDomingo();
+            limparLogsAntigos(() => {
+                limparPontosExpirados(() => {
+                    verificarENotificarMetasSemanais(() => {
+                        verificarEEnviarAvisosPendenciaEncerramento(expediente, () => {
+                            verificarEEnviarRelatorioEncerramentoGP(expediente, () => {
+                                verificarEResetarHorasDomingo();
+                            });
                         });
                     });
                 });
@@ -2137,6 +2204,119 @@ app.get('/ranking-membros', (req, res) => {
         }
         verificarENotificarMetasSemanais();
         return res.json(resultado);
+    });
+});
+
+// ============================================================================
+// 6. ROTAS ADMINISTRATIVAS (LOGS, CONFIGURAÇÕES, LOCAIS, PONTO E USUÁRIOS)
+// ============================================================================
+
+app.post('/admin/logs/listar', adminLimiter, (req, res) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        const limiteBruto = Number(req.body?.limite);
+        const limite = Number.isInteger(limiteBruto) && limiteBruto > 0
+            ? Math.min(limiteBruto, 500)
+            : 200;
+
+        const sqlComJoin = `
+            SELECT
+                l.Id,
+                l.UsuarioId,
+                u.Nome AS NomeUsuario,
+                u.Email AS EmailUsuario,
+                l.Origem,
+                l.Acao,
+                l.Status,
+                l.Detalhes,
+                l.OcorridoEm,
+                l.CriadoEm
+            FROM LogsUsuario l
+            LEFT JOIN Usuario u ON u.Id = l.UsuarioId
+            ORDER BY l.OcorridoEm DESC, l.Id DESC
+            LIMIT ?
+        `;
+
+        const sqlSemJoin = `
+            SELECT
+                Id,
+                UsuarioId,
+                NULL AS NomeUsuario,
+                NULL AS EmailUsuario,
+                Origem,
+                Acao,
+                Status,
+                Detalhes,
+                OcorridoEm,
+                CriadoEm
+            FROM LogsUsuario
+            ORDER BY OcorridoEm DESC, Id DESC
+            LIMIT ?
+        `;
+
+        const formatarLogs = (rows) =>
+            (rows || []).map((row) => {
+                let detalhesObj = null;
+                if (row.Detalhes && typeof row.Detalhes === 'object') {
+                    detalhesObj = row.Detalhes;
+                } else if (typeof row.Detalhes === 'string' && row.Detalhes.trim()) {
+                    try {
+                        detalhesObj = JSON.parse(row.Detalhes);
+                    } catch {
+                        detalhesObj = row.Detalhes;
+                    }
+                }
+                return { ...row, Detalhes: detalhesObj };
+            });
+
+        db.query(sqlComJoin, [limite], (err, rows) => {
+            if (err) {
+                if (err.code === 'ER_NO_SUCH_TABLE') {
+                    return res.json({ logs: [] });
+                }
+                if (err.code === 'ER_BAD_FIELD_ERROR') {
+                    return db.query(sqlSemJoin, [limite], (errFallback, rowsFallback) => {
+                        if (errFallback) {
+                            console.error('Erro ao listar logs:', errFallback);
+                            return res.status(500).json({ message: 'Erro ao buscar logs do sistema.' });
+                        }
+                        return res.json({ logs: formatarLogs(rowsFallback) });
+                    });
+                }
+                console.error('Erro ao listar logs:', err);
+                return res.status(500).json({ message: 'Erro ao buscar logs do sistema.' });
+            }
+
+            return res.json({ logs: formatarLogs(rows) });
+        });
+    });
+});
+
+app.post('/admin/logs/limpar-antigos', adminLimiter, (req, res) => {
+    autenticarAdmin(req.body, (authErr, admin) => {
+        if (authErr) {
+            return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+        }
+        if (!admin) {
+            return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+        }
+
+        limparLogsAntigos((err, removidos) => {
+            if (err) {
+                return res.status(500).json({ message: 'Erro ao limpar logs com mais de 1 dia.' });
+            }
+            registrarAuditoriaAdmin(admin, 'LIMPAR_LOGS_1_DIA', `removidos=${removidos}`);
+            return res.json({
+                message: `Limpeza concluída. ${removidos} log(s) com mais de 1 dia removido(s).`,
+                removidos,
+            });
+        });
     });
 });
 
@@ -3056,12 +3236,22 @@ app.post('/admin/usuarios/excluir', adminLimiter, (req, res) => {
     }, { usuarioIdEhAlvo: true });
 });
 
+// ============================================================================
+// 7. STARTUP, INTERVALOS PERIÓDICOS E ENCERRAMENTO GRACIOSO
+// ============================================================================
+
 const server = app.listen(PORT, () => {
-    console.log(`Servidor rodando na porta ${PORT}...`);
+    console.log(`Servidor Meteoro rodando na porta ${PORT}...`);
+    limparLogsAntigos();
 });
+
+const intervaloLimpezaLogs = setInterval(() => {
+    limparLogsAntigos();
+}, 60 * 60 * 1000);
 
 function encerrarGraciosamente(sinal) {
     console.log(`Recebido ${sinal}. Encerrando servidor com segurança...`);
+    clearInterval(intervaloLimpezaLogs);
     server.close(() => {
         db.end((err) => {
             if (err) {

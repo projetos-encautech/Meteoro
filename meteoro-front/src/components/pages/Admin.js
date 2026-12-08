@@ -138,6 +138,24 @@ function formatarResumoExpedienteFront(dias, horaInicio, horaFim) {
   return `${textoDias} • ${horaInicio || "07:00"} às ${horaFim || "19:00"}`;
 }
 
+function formatarDetalhesLog(detalhes) {
+  if (!detalhes) return "-";
+  if (typeof detalhes === "string") return detalhes || "-";
+  try {
+    return JSON.stringify(detalhes);
+  } catch {
+    return String(detalhes);
+  }
+}
+
+function corStatusLog(status) {
+  const s = String(status || "").toLowerCase();
+  if (s === "sucesso") return "success";
+  if (s === "erro" || s === "erro_api") return "error";
+  if (s === "validacao_falha" || s === "aviso") return "warning";
+  return "info";
+}
+
 const Perm = {
   u: "usuario",
   admin: "admin",
@@ -243,6 +261,7 @@ function Admin() {
   const [semanasConfiguradas, setSemanasConfiguradas] = useState([]);
   const [periodosFerias, setPeriodosFerias] = useState([]);
   const [locaisPermitidos, setLocaisPermitidos] = useState([]);
+  const [logsSistema, setLogsSistema] = useState([]);
 
   const [diasFuncionamento, setDiasFuncionamento] = useState(() => [...EXPEDIENTE_PADRAO.diasSemana]);
   const [horaInicioFunc, setHoraInicioFunc] = useState(EXPEDIENTE_PADRAO.horaInicio);
@@ -273,6 +292,8 @@ function Admin() {
   const [buscaUsuario, setBuscaUsuario] = useState("");
   const [buscaPonto, setBuscaPonto] = useState("");
   const [filtroStatusPonto, setFiltroStatusPonto] = useState("todos");
+  const [buscaLog, setBuscaLog] = useState("");
+  const [filtroStatusLog, setFiltroStatusLog] = useState("todos");
 
   const [carregandoResumo, setCarregandoResumo] = useState(false);
   const [fechandoUsuarioId, setFechandoUsuarioId] = useState(null);
@@ -525,7 +546,16 @@ function Admin() {
           usuarioId: idAdminSessao,
         };
 
-        const [resResumo, resMembros, resConfigs, resUsuarios, resMinimo, resLocais, resFunc] = await Promise.all([
+        const [
+          resResumo,
+          resMembros,
+          resConfigs,
+          resUsuarios,
+          resMinimo,
+          resLocais,
+          resFunc,
+          resLogs,
+        ] = await Promise.all([
           axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: 15000 }),
           axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
           axios.post(`${API_URL}/admin/listar-configuracoes`, payloadAdmin, { timeout: 15000 }),
@@ -533,6 +563,7 @@ function Admin() {
           axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }).catch(() => null),
           axios.post(`${API_URL}/admin/locais/listar`, payloadAdmin, { timeout: 15000 }).catch(() => null),
           axios.get(`${API_URL}/config-funcionamento`, { timeout: 15000 }).catch(() => null),
+          axios.post(`${API_URL}/admin/logs/listar`, { ...payloadAdmin, limite: 200 }, { timeout: 15000 }).catch(() => null),
         ]);
 
         limparColdStartTimer();
@@ -542,6 +573,7 @@ function Admin() {
         const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
         const listaUsuarios = Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : [];
         const listaRegistros = Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : [];
+        const listaLogs = Array.isArray(resLogs?.data?.logs) ? resLogs.data.logs : [];
         const encontrado =
           listaUsuarios.find((u) => Number(u.Id) === idAdminSessao) ||
           listaMembros.find((m) => Number(m.Id) === idAdminSessao);
@@ -550,12 +582,20 @@ function Admin() {
           setNomeAdmin(encontrado.Nome);
         }
 
+        const logsOrdenados = [...listaLogs].sort((a, b) => {
+          const diffData = new Date(b?.OcorridoEm || b?.CriadoEm || 0).getTime() -
+            new Date(a?.OcorridoEm || a?.CriadoEm || 0).getTime();
+          if (diffData !== 0) return diffData;
+          return Number(b?.Id || 0) - Number(a?.Id || 0);
+        });
+
         setRegistrosDia(listaRegistros);
         setMembros(listaMembros);
         setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
         setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
         setUsuariosLista(listaUsuarios);
         setLocaisPermitidos(Array.isArray(resLocais?.data?.locais) ? resLocais.data.locais : []);
+        setLogsSistema(logsOrdenados);
 
         const dadosFunc = resFunc?.data || resConfigs.data?.expediente;
         if (dadosFunc) {
@@ -583,6 +623,7 @@ function Admin() {
         registrarLogAdmin(idAdminSessao, "carregar_painel_admin", "sucesso", {
           totalUsuarios: listaUsuarios.length,
           totalRegistrosDia: listaRegistros.length,
+          totalLogs: logsOrdenados.length,
         });
       } catch (err) {
         limparColdStartTimer();
@@ -1325,6 +1366,29 @@ function Admin() {
       );
     });
   }, [registrosDia, buscaPonto, filtroStatusPonto]);
+
+  const logsFiltrados = useMemo(() => {
+    const termo = buscaLog.trim().toLowerCase();
+    return logsSistema.filter((log) => {
+      const st = String(log.Status || "").toLowerCase();
+      if (filtroStatusLog === "sucesso" && st !== "sucesso") return false;
+      if (filtroStatusLog === "erro" && st !== "erro" && st !== "erro_api") return false;
+      if (filtroStatusLog === "outros" && (st === "sucesso" || st === "erro" || st === "erro_api")) {
+        return false;
+      }
+      if (!termo) return true;
+      const detalhesStr = formatarDetalhesLog(log.Detalhes).toLowerCase();
+      return (
+        String(log.Origem || "").toLowerCase().includes(termo) ||
+        String(log.Acao || "").toLowerCase().includes(termo) ||
+        String(log.Status || "").toLowerCase().includes(termo) ||
+        String(log.NomeUsuario || "").toLowerCase().includes(termo) ||
+        String(log.EmailUsuario || "").toLowerCase().includes(termo) ||
+        String(log.UsuarioId ?? "").toLowerCase().includes(termo) ||
+        detalhesStr.includes(termo)
+      );
+    });
+  }, [logsSistema, buscaLog, filtroStatusLog]);
 
   const pontosAbertos = registrosDia.filter((r) => !r.Saida);
   const locaisAtivosCount = locaisPermitidos.filter((l) => Number(l.Ativo) === 1).length;
@@ -2577,7 +2641,7 @@ function Admin() {
                 </Grid>
               </Grid>
 
-              <Paper elevation={2} sx={{ p: { xs: 2, md: 3 } }}>
+              <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, mb: 3 }}>
                 <Box
                   sx={{
                     display: "flex",
@@ -2731,6 +2795,186 @@ function Admin() {
                                 ) : (
                                   "-"
                                 )}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })
+                      )}
+                    </TableBody>
+                  </Table>
+                </TableContainer>
+              </Paper>
+
+              {/* Tabela final com todos os logs do mais recente para o mais antigo */}
+              <Paper elevation={2} sx={{ p: { xs: 2, md: 3 } }}>
+                <Box
+                  sx={{
+                    display: "flex",
+                    flexDirection: { xs: "column", md: "row" },
+                    justifyContent: "space-between",
+                    alignItems: { xs: "stretch", md: "center" },
+                    gap: 2,
+                    mb: 2,
+                  }}
+                >
+                  <Box>
+                    <Typography variant="h6" fontWeight={600}>
+                      Logs do Sistema ({logsFiltrados.length}/{logsSistema.length})
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      Ordenados do mais recente para o mais antigo (horário de Brasília).
+                    </Typography>
+                  </Box>
+                  <Stack
+                    direction={{ xs: "column", sm: "row" }}
+                    spacing={1.5}
+                    alignItems={{ xs: "stretch", sm: "center" }}
+                  >
+                    <ToggleButtonGroup
+                      size="small"
+                      exclusive
+                      value={filtroStatusLog}
+                      onChange={(_, novoValor) => {
+                        if (novoValor) setFiltroStatusLog(novoValor);
+                      }}
+                      fullWidth
+                    >
+                      <ToggleButton value="todos">Todos</ToggleButton>
+                      <ToggleButton value="sucesso">Sucesso</ToggleButton>
+                      <ToggleButton value="erro">Erro</ToggleButton>
+                      <ToggleButton value="outros">Outros</ToggleButton>
+                    </ToggleButtonGroup>
+                    <TextField
+                      size="small"
+                      placeholder="Buscar origem, ação, usuário ou detalhe..."
+                      value={buscaLog}
+                      onChange={(e) => setBuscaLog(e.target.value)}
+                      sx={{ minWidth: { xs: "100%", sm: 260 } }}
+                      InputProps={{
+                        startAdornment: (
+                          <InputAdornment position="start">
+                            <SearchIcon fontSize="small" />
+                          </InputAdornment>
+                        ),
+                        endAdornment: buscaLog ? (
+                          <InputAdornment position="end">
+                            <IconButton
+                              size="small"
+                              onClick={() => setBuscaLog("")}
+                              aria-label="Limpar busca de logs"
+                            >
+                              <ClearIcon fontSize="small" />
+                            </IconButton>
+                          </InputAdornment>
+                        ) : null,
+                      }}
+                    />
+                  </Stack>
+                </Box>
+
+                {/* Cards no mobile */}
+                <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                  {logsFiltrados.length === 0 ? (
+                    <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
+                      <Typography variant="body2" color="text.secondary">
+                        Nenhum log encontrado.
+                      </Typography>
+                    </Paper>
+                  ) : (
+                    logsFiltrados.map((log, idx) => {
+                      const nomeExibicao =
+                        log.NomeUsuario ||
+                        (log.UsuarioId ? `Usuário #${log.UsuarioId}` : "Sistema / Anônimo");
+                      return (
+                        <Paper key={log.Id ?? `${log.OcorridoEm}-${idx}`} variant="outlined" sx={{ p: 2 }}>
+                          <Box
+                            sx={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              alignItems: "flex-start",
+                              gap: 1,
+                            }}
+                          >
+                            <Box>
+                              <Typography variant="subtitle2" fontWeight={700}>
+                                {log.Acao}
+                              </Typography>
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                {formatarDataHoraBrasilia(log.OcorridoEm || log.CriadoEm)} · {log.Origem || "-"}
+                              </Typography>
+                            </Box>
+                            <Chip
+                              label={log.Status || "info"}
+                              color={corStatusLog(log.Status)}
+                              size="small"
+                            />
+                          </Box>
+                          <Typography variant="body2" sx={{ mt: 1 }}>
+                            <strong>Usuário:</strong> {nomeExibicao}
+                          </Typography>
+                          <Typography
+                            variant="caption"
+                            color="text.secondary"
+                            component="div"
+                            sx={{ mt: 0.5, wordBreak: "break-word", fontFamily: "monospace" }}
+                          >
+                            {formatarDetalhesLog(log.Detalhes)}
+                          </Typography>
+                        </Paper>
+                      );
+                    })
+                  )}
+                </Stack>
+
+                {/* Tabela no desktop */}
+                <TableContainer sx={{ display: { xs: "none", md: "block" }, overflowX: "auto" }}>
+                  <Table size="small">
+                    <TableHead>
+                      <TableRow>
+                        <TableCell><strong>Data/Hora</strong></TableCell>
+                        <TableCell><strong>Usuário</strong></TableCell>
+                        <TableCell><strong>Origem</strong></TableCell>
+                        <TableCell><strong>Ação</strong></TableCell>
+                        <TableCell><strong>Status</strong></TableCell>
+                        <TableCell><strong>Detalhes</strong></TableCell>
+                      </TableRow>
+                    </TableHead>
+                    <TableBody>
+                      {logsFiltrados.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={6} align="center" sx={{ py: 3 }}>
+                            Nenhum log encontrado.
+                          </TableCell>
+                        </TableRow>
+                      ) : (
+                        logsFiltrados.map((log, idx) => {
+                          const nomeExibicao =
+                            log.NomeUsuario ||
+                            (log.UsuarioId ? `Usuário #${log.UsuarioId}` : "Sistema / Anônimo");
+                          return (
+                            <TableRow key={log.Id ?? `${log.OcorridoEm}-${idx}`}>
+                              <TableCell sx={{ whiteSpace: "nowrap" }}>
+                                {formatarDataHoraBrasilia(log.OcorridoEm || log.CriadoEm)}
+                              </TableCell>
+                              <TableCell>{nomeExibicao}</TableCell>
+                              <TableCell>{log.Origem || "-"}</TableCell>
+                              <TableCell>{log.Acao}</TableCell>
+                              <TableCell>
+                                <Chip
+                                  label={log.Status || "info"}
+                                  color={corStatusLog(log.Status)}
+                                  size="small"
+                                />
+                              </TableCell>
+                              <TableCell
+                                sx={{
+                                  maxWidth: 380,
+                                  wordBreak: "break-word",
+                                  fontFamily: "monospace",
+                                  fontSize: "0.75rem",
+                                }}
+                              >
+                                {formatarDetalhesLog(log.Detalhes)}
                               </TableCell>
                             </TableRow>
                           );
