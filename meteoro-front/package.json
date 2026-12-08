@@ -10,29 +10,24 @@
     "antd": "^5.15.2",
     "axios": "^1.6.7",
     "bootstrap": "^5.3.3",
-    "cdbreact": "^1.5.18",
+    "cdbreact": "^1.5.10",
     "flowbite-react": "^0.7.3",
-    "react": "^18.2.0",
+    "react": "18.3.1",
     "react-bootstrap": "^2.10.2",
-    "react-router-dom": "^6.22.3",
-    "react-scripts": "^5.0.1"
+    "react-dom": "18.3.1",
+    "react-router-dom": "^6.30.0"
   },
   "scripts": {
-    "start": "react-scripts start",
-    "build": "react-scripts build",
-    "test": "react-scripts test --env=jsdom",
-    "eject": "react-scripts eject"
+    "dev": "vite",
+    "start": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
   },
-  "browserslist": {
-    "production": [
-      ">0.2%",
-      "not dead",
-      "not op_mini all"
-    ],
-    "development": [
-      "last 1 chrome version",
-      "last 1 firefox version",
-      "last 1 safari version"
-    ]
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1"
+  },
+  "overrides": {
+    "uuid": "^11.1.0"
   }
 }
