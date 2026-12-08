@@ -8,6 +8,7 @@ import Typography from "@mui/material/Typography";
 import Alert from "@mui/material/Alert";
 
 import Sidebar from "../Sidebar";
+import FooterEncautech from "../FooterEncautech";
 import FormUsuario from "./FormUsuario";
 import CardPresenca from "../CardPresenca";
 import CardHorasFeita from "../CardHorasFeita";
@@ -119,73 +120,81 @@ function User() {
         <Box
           component="main"
           sx={{
+            display: "flex",
+            flexDirection: "column",
+            minHeight: { xs: "auto", md: "100vh" },
             flex: 1,
             minWidth: 0,
             maxWidth: 1120,
             width: "100%",
             mx: "auto",
             px: { xs: 2, md: 3 },
-            py: 3,
+            pt: 3,
+            pb: 1,
           }}
         >
-          {!usuarioId ? (
-            <Alert severity="info">
-              Nenhuma sessão ativa encontrada. Redirecionando para o início...
-            </Alert>
-          ) : (
-            <>
-              <Box
-                sx={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "center",
-                  flexWrap: "wrap",
-                  gap: 1.5,
-                  mb: 2.5,
-                }}
-              >
-                <Typography variant="h5" fontWeight={700} color="#4d4b5f">
-                  {nomeMembro ? `Olá, ${nomeMembro}` : "Área do Membro"}
-                </Typography>
-              </Box>
-
-              <Box
-                sx={{
-                  display: "grid",
-                  gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr 1fr" },
-                  gap: 2.5,
-                  alignItems: "start",
-                }}
-              >
-                <Box>
-                  <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
-                    Meu Ponto
+          <Box sx={{ flex: 1, width: "100%" }}>
+            {!usuarioId ? (
+              <Alert severity="info">
+                Nenhuma sessão ativa encontrada. Redirecionando para o início...
+              </Alert>
+            ) : (
+              <>
+                <Box
+                  sx={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    flexWrap: "wrap",
+                    gap: 1.5,
+                    mb: 2.5,
+                  }}
+                >
+                  <Typography variant="h5" fontWeight={700} color="#4d4b5f">
+                    {nomeMembro ? `Olá, ${nomeMembro}` : "Área do Membro"}
                   </Typography>
-                  <FormUsuario
-                    atualizacaoKey={atualizacaoKey}
-                    onPontoAlterado={() => setAtualizacaoKey((prev) => prev + 1)}
-                  />
                 </Box>
 
-                <Box>
-                  <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
-                    Presentes agora
-                  </Typography>
-                  <CardPresenca
-                    atualizacaoKey={atualizacaoKey}
-                    onSaidaRegistrada={() => setAtualizacaoKey((prev) => prev + 1)}
-                  />
-                </Box>
+                <Box
+                  sx={{
+                    display: "grid",
+                    gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr 1fr" },
+                    gap: 2.5,
+                    alignItems: "start",
+                  }}
+                >
+                  <Box>
+                    <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
+                      Meu Ponto
+                    </Typography>
+                    <FormUsuario
+                      atualizacaoKey={atualizacaoKey}
+                      onPontoAlterado={() => setAtualizacaoKey((prev) => prev + 1)}
+                    />
+                  </Box>
 
-                <Box>
-                  <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
-                    Ranking e horas
-                  </Typography>
-                  <CardHorasFeita atualizacaoKey={atualizacaoKey} />
+                  <Box>
+                    <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
+                      Presentes agora
+                    </Typography>
+                    <CardPresenca
+                      atualizacaoKey={atualizacaoKey}
+                      onSaidaRegistrada={() => setAtualizacaoKey((prev) => prev + 1)}
+                    />
+                  </Box>
+
+                  <Box>
+                    <Typography variant="subtitle1" fontWeight={700} color="#4d4b5f" sx={{ mb: 1 }}>
+                      Ranking e horas
+                    </Typography>
+                    <CardHorasFeita atualizacaoKey={atualizacaoKey} />
+                  </Box>
                 </Box>
-              </Box>
-            </>
-          )}
+              </>
+            )}
+          </Box>
+
+          <FooterEncautech />
         </Box>
       </Box>
     </ThemeProvider>
