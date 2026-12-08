@@ -2125,8 +2125,16 @@ function Admin() {
                   />
                 </Box>
 
-                {/* Lista em cards no mobile */}
-                <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                {/* Lista em cards no mobile com limite vertical e rolagem */}
+                <Stack
+                  spacing={1.5}
+                  sx={{
+                    display: { xs: "flex", md: "none" },
+                    maxHeight: 420,
+                    overflowY: "auto",
+                    pr: 0.5,
+                  }}
+                >
                   {usuariosFiltrados.length === 0 ? (
                     <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
                       <Typography variant="body2" color="text.secondary">
@@ -2138,7 +2146,7 @@ function Admin() {
                       const ehAdmin = Number(usr.isAdmin) === 1;
                       const departamento = obterDepartamentoUsuario(usr);
                       return (
-                        <Paper key={usr.Id} variant="outlined" sx={{ p: 2 }}>
+                        <Paper key={usr.Id} variant="outlined" sx={{ p: 2, flexShrink: 0 }}>
                           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
                             <Box>
                               <Typography variant="subtitle2" fontWeight={700}>
@@ -2187,9 +2195,16 @@ function Admin() {
                   )}
                 </Stack>
 
-                {/* Tabela no desktop */}
-                <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
-                  <Table size="small">
+                {/* Tabela no desktop com limite vertical e rolagem */}
+                <TableContainer
+                  sx={{
+                    display: { xs: "none", md: "block" },
+                    maxHeight: 420,
+                    overflowY: "auto",
+                    overflowX: "auto",
+                  }}
+                >
+                  <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow>
                         <TableCell><strong>ID</strong></TableCell>
@@ -2679,8 +2694,16 @@ function Admin() {
                   </Stack>
                 </Box>
 
-                {/* Cards no mobile */}
-                <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                {/* Cards no mobile com limite vertical e rolagem */}
+                <Stack
+                  spacing={1.5}
+                  sx={{
+                    display: { xs: "flex", md: "none" },
+                    maxHeight: 420,
+                    overflowY: "auto",
+                    pr: 0.5,
+                  }}
+                >
                   {registrosFiltrados.length === 0 ? (
                     <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
                       <Typography variant="body2" color="text.secondary">
@@ -2693,7 +2716,7 @@ function Admin() {
                       const encerradoAuto = Number(reg.aviso_ponto_aberto_enviado) === 1;
 
                       return (
-                        <Paper key={reg.HorarioId} variant="outlined" sx={{ p: 2 }}>
+                        <Paper key={reg.HorarioId} variant="outlined" sx={{ p: 2, flexShrink: 0 }}>
                           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
                             <Box>
                               <Typography variant="subtitle2" fontWeight={700}>
@@ -2739,9 +2762,16 @@ function Admin() {
                   )}
                 </Stack>
 
-                {/* Tabela no desktop */}
-                <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
-                  <Table size="small">
+                {/* Tabela no desktop com limite vertical e rolagem */}
+                <TableContainer
+                  sx={{
+                    display: { xs: "none", md: "block" },
+                    maxHeight: 420,
+                    overflowY: "auto",
+                    overflowX: "auto",
+                  }}
+                >
+                  <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow>
                         <TableCell><strong>Membro</strong></TableCell>
@@ -2822,7 +2852,7 @@ function Admin() {
                       Logs do Sistema ({logsFiltrados.length}/{logsSistema.length})
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
-                      Ordenados do mais recente para o mais antigo (horário de Brasília).
+                      Ordenados do mais recente para o mais antigo (horário de Brasília). Role para ver mais registros.
                     </Typography>
                   </Box>
                   <Stack
@@ -2872,8 +2902,16 @@ function Admin() {
                   </Stack>
                 </Box>
 
-                {/* Cards no mobile */}
-                <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                {/* Cards no mobile com limite vertical e rolagem */}
+                <Stack
+                  spacing={1.5}
+                  sx={{
+                    display: { xs: "flex", md: "none" },
+                    maxHeight: 420,
+                    overflowY: "auto",
+                    pr: 0.5,
+                  }}
+                >
                   {logsFiltrados.length === 0 ? (
                     <Paper variant="outlined" sx={{ p: 2.5, textAlign: "center" }}>
                       <Typography variant="body2" color="text.secondary">
@@ -2886,7 +2924,7 @@ function Admin() {
                         log.NomeUsuario ||
                         (log.UsuarioId ? `Usuário #${log.UsuarioId}` : "Sistema / Anônimo");
                       return (
-                        <Paper key={log.Id ?? `${log.OcorridoEm}-${idx}`} variant="outlined" sx={{ p: 2 }}>
+                        <Paper key={log.Id ?? `${log.OcorridoEm}-${idx}`} variant="outlined" sx={{ p: 2, flexShrink: 0 }}>
                           <Box
                             sx={{
                               display: "flex",
@@ -2926,9 +2964,16 @@ function Admin() {
                   )}
                 </Stack>
 
-                {/* Tabela no desktop */}
-                <TableContainer sx={{ display: { xs: "none", md: "block" }, overflowX: "auto" }}>
-                  <Table size="small">
+                {/* Tabela no desktop com limite vertical e rolagem */}
+                <TableContainer
+                  sx={{
+                    display: { xs: "none", md: "block" },
+                    maxHeight: 420,
+                    overflowY: "auto",
+                    overflowX: "auto",
+                  }}
+                >
+                  <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow>
                         <TableCell><strong>Data/Hora</strong></TableCell>
