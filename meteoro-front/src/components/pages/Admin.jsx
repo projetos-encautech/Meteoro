@@ -16,6 +16,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import CssBaseline from "@mui/material/CssBaseline";
 
 import Sidebar from "../Sidebar";
+import FooterEncautech from "../FooterEncautech";
 import {
   obterUsuarioAtivoSessao,
   obterAdminSessao,
@@ -1171,191 +1172,199 @@ function Admin() {
         <Box
           component="main"
           sx={{
+            display: "flex",
+            flexDirection: "column",
+            minHeight: { xs: "auto", md: "100vh" },
             flex: 1,
             minWidth: 0,
             maxWidth: 1200,
             width: "100%",
             mx: "auto",
-            py: { xs: 2, md: 4 },
+            pt: { xs: 2, md: 4 },
+            pb: 1,
             px: { xs: 1.5, sm: 3 },
           }}
         >
-          <Box
-            sx={{
-              display: "flex",
-              flexDirection: { xs: "column", md: "row" },
-              justifyContent: "space-between",
-              alignItems: { xs: "stretch", md: "center" },
-              mb: 3,
-              gap: 2,
-            }}
-          >
-            <Box>
-              <Typography variant="h4" fontWeight={700} sx={{ fontSize: { xs: "1.6rem", md: "2.125rem" } }}>
-                {nomeAdmin ? `Administração — ${nomeAdmin}` : "Administração - Meteoro"}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Dias e horário de funcionamento, locais e coordenadas de GPS, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
-              </Typography>
+          <Box sx={{ flex: 1, width: "100%" }}>
+            <Box
+              sx={{
+                display: "flex",
+                flexDirection: { xs: "column", md: "row" },
+                justifyContent: "space-between",
+                alignItems: { xs: "stretch", md: "center" },
+                mb: 3,
+                gap: 2,
+              }}
+            >
+              <Box>
+                <Typography variant="h4" fontWeight={700} sx={{ fontSize: { xs: "1.6rem", md: "2.125rem" } }}>
+                  {nomeAdmin ? `Administração — ${nomeAdmin}` : "Administração - Meteoro"}
+                </Typography>
+                <Typography variant="body2" color="text.secondary">
+                  Dias e horário de funcionamento, locais e coordenadas de GPS, auditoria diária, tempo mínimo de ponto, metas semanais (0h a 4h), férias e ajuste de horas (Encautech)
+                </Typography>
+              </Box>
+              <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
+                <Button
+                  type="button"
+                  variant="contained"
+                  color="primary"
+                  disabled={bloqueadoPainel}
+                  onClick={() => carregarDadosAdmin()}
+                  fullWidth
+                >
+                  {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
+                </Button>
+              </Stack>
             </Box>
-            <Stack direction={{ xs: "column", sm: "row" }} spacing={1} sx={{ width: { xs: "100%", md: "auto" } }}>
-              <Button
-                type="button"
-                variant="contained"
-                color="primary"
-                disabled={bloqueadoPainel}
-                onClick={() => carregarDadosAdmin()}
-                fullWidth
-              >
-                {carregandoResumo ? "Atualizando..." : "Atualizar Painel"}
-              </Button>
-            </Stack>
+
+            <Box sx={{ mb: 2 }}>
+              <Collapse in={alerta.open}>
+                <Alert severity={alerta.severity} onClose={fecharAlerta}>
+                  {alerta.message}
+                </Alert>
+              </Collapse>
+            </Box>
+
+            {!semPermissaoAdmin && acessoAdminPermitido && (
+              <>
+                <ConfiguracoesSection
+                  formLocalRef={formLocalRef}
+                  expedienteAtivoResumo={expedienteAtivoResumo}
+                  diasFuncionamento={diasFuncionamento}
+                  horaInicioFunc={horaInicioFunc}
+                  horaFimFunc={horaFimFunc}
+                  salvandoFuncionamento={salvandoFuncionamento}
+                  onToggleDiaFuncionamento={toggleDiaFuncionamento}
+                  onChangeHoraInicio={setHoraInicioFunc}
+                  onChangeHoraFim={setHoraFimFunc}
+                  onAplicarPresetExpediente={(dias, inicio, fim) => {
+                    setDiasFuncionamento(dias);
+                    setHoraInicioFunc(inicio);
+                    setHoraFimFunc(fim);
+                  }}
+                  onSalvarFuncionamento={handleSalvarFuncionamento}
+                  locaisPermitidos={locaisPermitidos}
+                  locaisAtivosCount={locaisAtivosCount}
+                  editandoLocalId={editandoLocalId}
+                  nomeLocalForm={nomeLocalForm}
+                  latLocalForm={latLocalForm}
+                  lngLocalForm={lngLocalForm}
+                  raioLocalForm={raioLocalForm}
+                  ativoLocalForm={ativoLocalForm}
+                  salvandoLocal={salvandoLocal}
+                  excluindoLocalId={excluindoLocalId}
+                  capturandoGpsLocal={capturandoGpsLocal}
+                  onChangeNomeLocal={setNomeLocalForm}
+                  onChangeLatLocal={setLatLocalForm}
+                  onChangeLngLocal={setLngLocalForm}
+                  onChangeRaioLocal={setRaioLocalForm}
+                  onChangeAtivoLocal={setAtivoLocalForm}
+                  onCapturarGpsLocal={handleCapturarGpsLocal}
+                  onLimparFormularioLocal={limparFormularioLocal}
+                  onSalvarLocal={handleSalvarLocal}
+                  onIniciarEdicaoLocal={iniciarEdicaoLocal}
+                  onExcluirLocal={handleExcluirLocal}
+                  tempoMinimoAtivo={tempoMinimoAtivo}
+                  tempoMinimoMinutos={tempoMinimoMinutos}
+                  salvandoMinimoPonto={salvandoMinimoPonto}
+                  onChangeTempoMinimoMinutos={setTempoMinimoMinutos}
+                  onSalvarMinimoPonto={handleSalvarMinimoPonto}
+                />
+
+                <UsuariosSection
+                  formUsuarioRef={formUsuarioRef}
+                  editandoUsuarioId={editandoUsuarioId}
+                  nomeUsuarioForm={nomeUsuarioForm}
+                  emailUsuarioForm={emailUsuarioForm}
+                  cargoUsuarioForm={cargoUsuarioForm}
+                  departamentoUsuarioForm={departamentoUsuarioForm}
+                  senhaUsuarioForm={senhaUsuarioForm}
+                  isAdminForm={isAdminForm}
+                  primeiroLoginForm={primeiroLoginForm}
+                  salvandoUsuario={salvandoUsuario}
+                  excluindoUsuarioId={excluindoUsuarioId}
+                  zerandoHoras={zerandoHoras}
+                  buscaUsuario={buscaUsuario}
+                  usuariosLista={usuariosLista}
+                  usuariosFiltrados={usuariosFiltrados}
+                  onChangeBuscaUsuario={setBuscaUsuario}
+                  onChangeNomeUsuario={setNomeUsuarioForm}
+                  onChangeEmailUsuario={setEmailUsuarioForm}
+                  onChangeCargoUsuario={setCargoUsuarioForm}
+                  onChangeDepartamentoUsuario={setDepartamentoUsuarioForm}
+                  onChangeSenhaUsuario={setSenhaUsuarioForm}
+                  onChangeIsAdmin={setIsAdminForm}
+                  onChangePrimeiroLogin={setPrimeiroLoginForm}
+                  onLimparFormularioUsuario={limparFormularioUsuario}
+                  onSalvarUsuario={handleSalvarUsuario}
+                  onIniciarEdicaoUsuario={iniciarEdicaoUsuario}
+                  onExcluirUsuario={handleExcluirUsuario}
+                />
+
+                <HorasMetasFeriasSection
+                  registrosDia={registrosDia}
+                  pontosAbertosCount={pontosAbertosCount}
+                  contabilizarAoFechar={contabilizarAoFechar}
+                  onChangeContabilizarAoFechar={setContabilizarAoFechar}
+                  membros={membros}
+                  usuarioSelecionadoId={usuarioSelecionadoId}
+                  modoAjuste={modoAjuste}
+                  horasAjuste={horasAjuste}
+                  salvandoHoras={salvandoHoras}
+                  zerandoHoras={zerandoHoras}
+                  bloqueadoHoras={bloqueadoHoras}
+                  onChangeUsuarioSelecionado={setUsuarioSelecionadoId}
+                  onChangeModoAjuste={setModoAjuste}
+                  onChangeHorasAjuste={setHorasAjuste}
+                  onAjustarHoras={handleAjustarHoras}
+                  onZerarHoras={handleZerarHoras}
+                  semanaInicio={semanaInicio}
+                  metaHorasSemana={metaHorasSemana}
+                  motivoSemana={motivoSemana}
+                  salvandoSemana={salvandoSemana}
+                  semanasConfiguradas={semanasConfiguradas}
+                  onChangeSemanaInicio={setSemanaInicio}
+                  onChangeMetaHorasSemana={setMetaHorasSemana}
+                  onChangeMotivoSemana={setMotivoSemana}
+                  onConfigurarSemana={handleConfigurarSemana}
+                  usuarioFeriasId={usuarioFeriasId}
+                  dataInicioFerias={dataInicioFerias}
+                  dataFimFerias={dataFimFerias}
+                  descricaoFerias={descricaoFerias}
+                  salvandoFerias={salvandoFerias}
+                  removendoFeriasId={removendoFeriasId}
+                  periodosFerias={periodosFerias}
+                  onChangeUsuarioFerias={setUsuarioFeriasId}
+                  onChangeDataInicioFerias={setDataInicioFerias}
+                  onChangeDataFimFerias={setDataFimFerias}
+                  onChangeDescricaoFerias={setDescricaoFerias}
+                  onCadastrarFerias={handleCadastrarFerias}
+                  onRemoverFerias={handleRemoverFerias}
+                />
+
+                <AuditoriaLogsSection
+                  filtroStatusPonto={filtroStatusPonto}
+                  buscaPonto={buscaPonto}
+                  registrosFiltrados={registrosFiltrados}
+                  fechandoUsuarioId={fechandoUsuarioId}
+                  zerandoHoras={zerandoHoras}
+                  contabilizarAoFechar={contabilizarAoFechar}
+                  onChangeFiltroStatusPonto={setFiltroStatusPonto}
+                  onChangeBuscaPonto={setBuscaPonto}
+                  onFecharPonto={handleFecharPonto}
+                  filtroStatusLog={filtroStatusLog}
+                  buscaLog={buscaLog}
+                  logsSistema={logsSistema}
+                  logsFiltrados={logsFiltrados}
+                  onChangeFiltroStatusLog={setFiltroStatusLog}
+                  onChangeBuscaLog={setBuscaLog}
+                />
+              </>
+            )}
           </Box>
 
-          <Box sx={{ mb: 2 }}>
-            <Collapse in={alerta.open}>
-              <Alert severity={alerta.severity} onClose={fecharAlerta}>
-                {alerta.message}
-              </Alert>
-            </Collapse>
-          </Box>
-
-          {!semPermissaoAdmin && acessoAdminPermitido && (
-            <>
-              <ConfiguracoesSection
-                formLocalRef={formLocalRef}
-                expedienteAtivoResumo={expedienteAtivoResumo}
-                diasFuncionamento={diasFuncionamento}
-                horaInicioFunc={horaInicioFunc}
-                horaFimFunc={horaFimFunc}
-                salvandoFuncionamento={salvandoFuncionamento}
-                onToggleDiaFuncionamento={toggleDiaFuncionamento}
-                onChangeHoraInicio={setHoraInicioFunc}
-                onChangeHoraFim={setHoraFimFunc}
-                onAplicarPresetExpediente={(dias, inicio, fim) => {
-                  setDiasFuncionamento(dias);
-                  setHoraInicioFunc(inicio);
-                  setHoraFimFunc(fim);
-                }}
-                onSalvarFuncionamento={handleSalvarFuncionamento}
-                locaisPermitidos={locaisPermitidos}
-                locaisAtivosCount={locaisAtivosCount}
-                editandoLocalId={editandoLocalId}
-                nomeLocalForm={nomeLocalForm}
-                latLocalForm={latLocalForm}
-                lngLocalForm={lngLocalForm}
-                raioLocalForm={raioLocalForm}
-                ativoLocalForm={ativoLocalForm}
-                salvandoLocal={salvandoLocal}
-                excluindoLocalId={excluindoLocalId}
-                capturandoGpsLocal={capturandoGpsLocal}
-                onChangeNomeLocal={setNomeLocalForm}
-                onChangeLatLocal={setLatLocalForm}
-                onChangeLngLocal={setLngLocalForm}
-                onChangeRaioLocal={setRaioLocalForm}
-                onChangeAtivoLocal={setAtivoLocalForm}
-                onCapturarGpsLocal={handleCapturarGpsLocal}
-                onLimparFormularioLocal={limparFormularioLocal}
-                onSalvarLocal={handleSalvarLocal}
-                onIniciarEdicaoLocal={iniciarEdicaoLocal}
-                onExcluirLocal={handleExcluirLocal}
-                tempoMinimoAtivo={tempoMinimoAtivo}
-                tempoMinimoMinutos={tempoMinimoMinutos}
-                salvandoMinimoPonto={salvandoMinimoPonto}
-                onChangeTempoMinimoMinutos={setTempoMinimoMinutos}
-                onSalvarMinimoPonto={handleSalvarMinimoPonto}
-              />
-
-              <UsuariosSection
-                formUsuarioRef={formUsuarioRef}
-                editandoUsuarioId={editandoUsuarioId}
-                nomeUsuarioForm={nomeUsuarioForm}
-                emailUsuarioForm={emailUsuarioForm}
-                cargoUsuarioForm={cargoUsuarioForm}
-                departamentoUsuarioForm={departamentoUsuarioForm}
-                senhaUsuarioForm={senhaUsuarioForm}
-                isAdminForm={isAdminForm}
-                primeiroLoginForm={primeiroLoginForm}
-                salvandoUsuario={salvandoUsuario}
-                excluindoUsuarioId={excluindoUsuarioId}
-                zerandoHoras={zerandoHoras}
-                buscaUsuario={buscaUsuario}
-                usuariosLista={usuariosLista}
-                usuariosFiltrados={usuariosFiltrados}
-                onChangeBuscaUsuario={setBuscaUsuario}
-                onChangeNomeUsuario={setNomeUsuarioForm}
-                onChangeEmailUsuario={setEmailUsuarioForm}
-                onChangeCargoUsuario={setCargoUsuarioForm}
-                onChangeDepartamentoUsuario={setDepartamentoUsuarioForm}
-                onChangeSenhaUsuario={setSenhaUsuarioForm}
-                onChangeIsAdmin={setIsAdminForm}
-                onChangePrimeiroLogin={setPrimeiroLoginForm}
-                onLimparFormularioUsuario={limparFormularioUsuario}
-                onSalvarUsuario={handleSalvarUsuario}
-                onIniciarEdicaoUsuario={iniciarEdicaoUsuario}
-                onExcluirUsuario={handleExcluirUsuario}
-              />
-
-              <HorasMetasFeriasSection
-                registrosDia={registrosDia}
-                pontosAbertosCount={pontosAbertosCount}
-                contabilizarAoFechar={contabilizarAoFechar}
-                onChangeContabilizarAoFechar={setContabilizarAoFechar}
-                membros={membros}
-                usuarioSelecionadoId={usuarioSelecionadoId}
-                modoAjuste={modoAjuste}
-                horasAjuste={horasAjuste}
-                salvandoHoras={salvandoHoras}
-                zerandoHoras={zerandoHoras}
-                bloqueadoHoras={bloqueadoHoras}
-                onChangeUsuarioSelecionado={setUsuarioSelecionadoId}
-                onChangeModoAjuste={setModoAjuste}
-                onChangeHorasAjuste={setHorasAjuste}
-                onAjustarHoras={handleAjustarHoras}
-                onZerarHoras={handleZerarHoras}
-                semanaInicio={semanaInicio}
-                metaHorasSemana={metaHorasSemana}
-                motivoSemana={motivoSemana}
-                salvandoSemana={salvandoSemana}
-                semanasConfiguradas={semanasConfiguradas}
-                onChangeSemanaInicio={setSemanaInicio}
-                onChangeMetaHorasSemana={setMetaHorasSemana}
-                onChangeMotivoSemana={setMotivoSemana}
-                onConfigurarSemana={handleConfigurarSemana}
-                usuarioFeriasId={usuarioFeriasId}
-                dataInicioFerias={dataInicioFerias}
-                dataFimFerias={dataFimFerias}
-                descricaoFerias={descricaoFerias}
-                salvandoFerias={salvandoFerias}
-                removendoFeriasId={removendoFeriasId}
-                periodosFerias={periodosFerias}
-                onChangeUsuarioFerias={setUsuarioFeriasId}
-                onChangeDataInicioFerias={setDataInicioFerias}
-                onChangeDataFimFerias={setDataFimFerias}
-                onChangeDescricaoFerias={setDescricaoFerias}
-                onCadastrarFerias={handleCadastrarFerias}
-                onRemoverFerias={handleRemoverFerias}
-              />
-
-              <AuditoriaLogsSection
-                filtroStatusPonto={filtroStatusPonto}
-                buscaPonto={buscaPonto}
-                registrosFiltrados={registrosFiltrados}
-                fechandoUsuarioId={fechandoUsuarioId}
-                zerandoHoras={zerandoHoras}
-                contabilizarAoFechar={contabilizarAoFechar}
-                onChangeFiltroStatusPonto={setFiltroStatusPonto}
-                onChangeBuscaPonto={setBuscaPonto}
-                onFecharPonto={handleFecharPonto}
-                filtroStatusLog={filtroStatusLog}
-                buscaLog={buscaLog}
-                logsSistema={logsSistema}
-                logsFiltrados={logsFiltrados}
-                onChangeFiltroStatusLog={setFiltroStatusLog}
-                onChangeBuscaLog={setBuscaLog}
-              />
-            </>
-          )}
+          <FooterEncautech />
         </Box>
 
         <Dialog

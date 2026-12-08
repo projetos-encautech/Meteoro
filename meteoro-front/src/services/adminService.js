@@ -1,5 +1,5 @@
 import axios from "axios";
-import { obterUsuarioAtivoSessao } from "../FormLogin";
+import { obterUsuarioAtivoSessao } from "../components/FormLogin";
 
 export const API_URL = "https://meteoro-mxev.onrender.com";
 export const COLD_START_DELAY_MS = 3500;
