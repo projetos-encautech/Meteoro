@@ -1,9 +1,12 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from "react";
 
 function parseHorasParaMs(horas) {
-  if (!horas || typeof horas !== 'string') return 0;
+  if (!horas || typeof horas !== "string") return 0;
 
-  const partes = horas.trim().split(':').map((parte) => Number.parseInt(parte, 10));
+  const partes = horas
+    .trim()
+    .split(":")
+    .map((parte) => Number.parseInt(parte, 10));
   const h = Number.isFinite(partes[0]) && partes[0] >= 0 ? partes[0] : 0;
   const m = Number.isFinite(partes[1]) && partes[1] >= 0 ? partes[1] : 0;
   const s = Number.isFinite(partes[2]) && partes[2] >= 0 ? partes[2] : 0;
@@ -20,12 +23,23 @@ function parseEntradaParaMs(entrada) {
   }
 
   const texto = String(entrada).trim();
-  const normalizado = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/.test(texto)
-    ? texto.replace(/\s+/, 'T')
+  const comT = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}/.test(texto)
+    ? texto.replace(/\s+/, "T")
     : texto;
+
+  const temTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(comT);
+  const normalizado =
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(comT) && !temTimezone
+      ? `${comT}Z`
+      : comT;
 
   const parsed = new Date(normalizado).getTime();
   return Number.isNaN(parsed) ? Date.now() : parsed;
+}
+
+function calcularTempoExibidoMs(entradaMs, milisTotais) {
+  const decorridoSessao = Math.max(0, Date.now() - entradaMs);
+  return decorridoSessao + milisTotais;
 }
 
 function formatarDuracao(ms) {
@@ -37,20 +51,21 @@ function formatarDuracao(ms) {
   const segundos = totalSegundos % 60;
 
   return [horasf, minutos, segundos]
-    .map((valor) => String(valor).padStart(2, '0'))
-    .join(':');
+    .map((valor) => String(valor).padStart(2, "0"))
+    .join(":");
 }
 
 function Relogio({ horas, Entrada }) {
   const milisTotais = useMemo(() => parseHorasParaMs(horas), [horas]);
   const entradaMs = useMemo(() => parseEntradaParaMs(Entrada), [Entrada]);
 
-  const [diff, setDiff] = useState(() => Math.max(0, Date.now() - entradaMs) + milisTotais);
+  const [diff, setDiff] = useState(() =>
+    calcularTempoExibidoMs(entradaMs, milisTotais)
+  );
 
   useEffect(() => {
     const atualizarTempo = () => {
-      const decorridoSessao = Math.max(0, Date.now() - entradaMs);
-      setDiff(decorridoSessao + milisTotais);
+      setDiff(calcularTempoExibidoMs(entradaMs, milisTotais));
     };
 
     atualizarTempo();
@@ -59,11 +74,9 @@ function Relogio({ horas, Entrada }) {
     return () => clearInterval(timerID);
   }, [entradaMs, milisTotais]);
 
-  const horaFormatada = formatarDuracao(diff);
-
   return (
     <div>
-      <h2>{horaFormatada}</h2>
+      <h2>{formatarDuracao(diff)}</h2>
     </div>
   );
 }

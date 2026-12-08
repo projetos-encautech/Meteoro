@@ -1,261 +1,35 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
-import Card from "@mui/material/Card";
-import Button from "@mui/material/Button";
-import Typography from "@mui/material/Typography";
-import Avatar from "@mui/material/Avatar";
 import Box from "@mui/material/Box";
-import Divider from "@mui/material/Divider";
 import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
-import CircularProgress from "@mui/material/CircularProgress";
-import Dialog from "@mui/material/Dialog";
-import DialogTitle from "@mui/material/DialogTitle";
-import DialogContent from "@mui/material/DialogContent";
-import DialogContentText from "@mui/material/DialogContentText";
-import DialogActions from "@mui/material/DialogActions";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider } from "@mui/material/styles";
 
-import axios from "axios";
-
-import Relogio from "../Relogio";
 import {
   obterUsuarioAtivoSessao,
   EVENTO_SESSAO_ATUALIZADA,
 } from "../FormLogin";
-
-const API_URL = "https://meteoro-mxev.onrender.com";
-
-// Fallback da sede (CEFET-MG Leopoldina) caso a API de locais ainda não responda
-const LOCAIS_PADRAO = [
-  {
-    Id: 0,
-    Nome: "Sede Principal",
-    Latitude: -21.533,
-    Longitude: -42.635,
-    RaioMetros: 150,
-    Ativo: 1,
-  },
-];
-const ALERTA_PRECISAO_METROS = 80;
-const COLD_START_DELAY_MS = 3500;
-const TEMPO_MINIMO_PONTO_MINUTOS_PADRAO = 30;
-const EXPEDIENTE_PADRAO = {
-  diasSemana: [1, 2, 3, 4, 5],
-  horaInicio: "07:00",
-  horaFim: "19:00",
-  resumo: "segunda a sexta, das 07:00 às 19:00",
-};
-
-const MAPA_DIA_EN_NUM = {
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-};
-
-function registrarLogUsuario(usuarioId, acao, status = "info", detalhes = {}) {
-  if (!usuarioId || !acao) return;
-
-  const payload = {
-    usuarioId: Number(usuarioId),
-    origem: "FormUsuario",
-    acao: String(acao),
-    status: String(status),
-    detalhes,
-    ocorridoEm: new Date().toISOString(),
-  };
-
-  console.info("[LOG_USUARIO]", payload);
-
-  axios
-    .post(`${API_URL}/logs-usuario`, payload, { timeout: 5000 })
-    .catch(() => {
-      // Falha no envio do log não deve interromper o fluxo do usuário
-    });
-}
-
-function horaHHMMParaMin(str) {
-  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(String(str || "").trim());
-  if (!m) return null;
-  return Number(m[1]) * 60 + Number(m[2]);
-}
-
-function verificarExpedienteAgora(expediente) {
-  const dias = Array.isArray(expediente?.diasSemana) && expediente.diasSemana.length > 0
-    ? expediente.diasSemana.map(Number)
-    : EXPEDIENTE_PADRAO.diasSemana;
-  const minInicio = horaHHMMParaMin(expediente?.horaInicio) ?? 7 * 60;
-  const minFim = horaHHMMParaMin(expediente?.horaFim) ?? 19 * 60;
-
-  const partes = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Sao_Paulo",
-    weekday: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date());
-
-  const map = {};
-  partes.forEach((p) => {
-    map[p.type] = p.value;
-  });
-
-  const diaNum = MAPA_DIA_EN_NUM[map.weekday] ?? 0;
-  if (!dias.includes(diaNum)) return false;
-
-  const h = Number(map.hour === "24" ? 0 : map.hour);
-  const m = Number(map.minute || 0);
-  const minAtual = h * 60 + m;
-
-  if (minFim === minInicio) return false;
-  if (minFim > minInicio) {
-    return minAtual >= minInicio && minAtual < minFim;
-  }
-  return minAtual >= minInicio || minAtual < minFim;
-}
-
-function normalizarMinutosMinimo(valor, fallback = TEMPO_MINIMO_PONTO_MINUTOS_PADRAO) {
-  const num = Number(valor);
-  if (!Number.isInteger(num) || num < 0 || num > 240) {
-    return fallback;
-  }
-  return num;
-}
-
-function calcularDistanciaMetros(lat1, lon1, lat2, lon2) {
-  const R = 6371e3;
-  const phi1 = (lat1 * Math.PI) / 180;
-  const phi2 = (lat2 * Math.PI) / 180;
-  const deltaPhi = ((lat2 - lat1) * Math.PI) / 180;
-  const deltaLambda = ((lon2 - lon1) * Math.PI) / 180;
-
-  const a =
-    Math.sin(deltaPhi / 2) * Math.sin(deltaPhi / 2) +
-    Math.cos(phi1) * Math.cos(phi2) *
-    Math.sin(deltaLambda / 2) * Math.sin(deltaLambda / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-  return R * c;
-}
-
-function avaliarLocaisUsuario(latitude, longitude, locais = LOCAIS_PADRAO) {
-  const lista = Array.isArray(locais) && locais.length > 0 ? locais : LOCAIS_PADRAO;
-  let menorDistancia = Infinity;
-  let localMaisProximo = lista[0];
-
-  for (const local of lista) {
-    const raio = Number(local.RaioMetros) > 0 ? Number(local.RaioMetros) : 150;
-    const dist = calcularDistanciaMetros(
-      latitude,
-      longitude,
-      Number(local.Latitude),
-      Number(local.Longitude)
-    );
-    if (dist < menorDistancia) {
-      menorDistancia = dist;
-      localMaisProximo = local;
-    }
-    if (dist <= raio) {
-      return {
-        permitido: true,
-        local,
-        distancia: Math.round(dist),
-      };
-    }
-  }
-
-  return {
-    permitido: false,
-    localMaisProximo,
-    distancia: Number.isFinite(menorDistancia) ? Math.round(menorDistancia) : null,
-  };
-}
-
-function obterMensagemErroGeolocalizacao(error, acao = "registrar o ponto") {
-  if (!error) {
-    return `Não foi possível obter sua localização. Ative o GPS e tente novamente para ${acao}.`;
-  }
-  switch (error.code) {
-    case 1:
-      return `Permissão de localização negada. Ative o acesso à localização nas configurações do navegador/aparelho para ${acao}.`;
-    case 2:
-      return "Sinal de localização indisponível no momento. Se estiver em área fechada, aproxime-se de janela/área aberta e tente novamente.";
-    case 3:
-      return "A leitura do GPS demorou mais que o esperado. Verifique se o GPS está ativo e tente novamente.";
-    default:
-      return `Não foi possível obter sua localização. Ative o GPS/permissão de localização e tente novamente. (${error.message || "erro desconhecido"})`;
-  }
-}
-
-function obterPosicaoComFallback() {
-  return new Promise((resolve, reject) => {
-    navigator.geolocation.getCurrentPosition(
-      resolve,
-      (errAltaPrecisao) => {
-        if (errAltaPrecisao?.code === 3 || errAltaPrecisao?.code === 2) {
-          navigator.geolocation.getCurrentPosition(
-            resolve,
-            () => reject(errAltaPrecisao),
-            {
-              enableHighAccuracy: false,
-              timeout: 8000,
-              maximumAge: 15000,
-            }
-          );
-        } else {
-          reject(errAltaPrecisao);
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
-      }
-    );
-  });
-}
-
-function calcularSegundosDesdeEntrada(entrada) {
-  if (!entrada) return null;
-  const tEntrada = new Date(entrada).getTime();
-  if (Number.isNaN(tEntrada)) return null;
-  return Math.max(0, Math.floor((Date.now() - tEntrada) / 1000));
-}
-
-function formatarMinutosSegundos(totalSegundos) {
-  const segs = Math.max(0, Math.floor(Number(totalSegundos) || 0));
-  const minutos = Math.floor(segs / 60);
-  const restoSegundos = segs % 60;
-  return `${String(minutos).padStart(2, "0")}min ${String(restoSegundos).padStart(2, "0")}s`;
-}
-
-function obterIniciais(nome) {
-  if (!nome || typeof nome !== "string") return "E";
-  const partes = nome.trim().split(/\s+/);
-  if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
-  return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
-}
-
-const theme = createTheme({
-  palette: {
-    mode: "light",
-    primary: {
-      main: "#ffa500",
-    },
-    secondary: {
-      main: "#db562b",
-    },
-  },
-  components: {
-    MuiButton: { defaultProps: { size: "medium" } },
-  },
-  shape: {
-    borderRadius: 16,
-  },
-});
+import {
+  COLD_START_DELAY_MS,
+  registrarLogUsuario,
+  buscarEstadoPontoUsuario,
+  pontoUsuarioApi,
+} from "../../services/pontoUsuarioService";
+import {
+  LOCAIS_PADRAO,
+  ALERTA_PRECISAO_METROS,
+  TEMPO_MINIMO_PONTO_MINUTOS_PADRAO,
+  EXPEDIENTE_PADRAO,
+  DIALOGO_MINIMO_INICIAL,
+  pontoUsuarioTheme,
+  verificarExpedienteAgora,
+  normalizarMinutosMinimo,
+  avaliarLocaisUsuario,
+  obterMensagemErroGeolocalizacao,
+  obterPosicaoComFallback,
+  calcularSegundosDesdeEntrada,
+} from "../../utils/pontoUsuarioHelpers";
+import CardResumoPonto from "../usuario/CardResumoPonto";
+import DialogoMinimoPonto from "../usuario/DialogoMinimoPonto";
 
 function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   const [usuarioAtivoId, setUsuarioAtivoId] = useState(() => obterUsuarioAtivoSessao());
@@ -268,13 +42,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   const [processandoAcao, setProcessandoAcao] = useState(false);
   const [etapaAcao, setEtapaAcao] = useState("");
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
-  const [dialogMinimo, setDialogMinimo] = useState({
-    open: false,
-    accuracy: null,
-    coords: null,
-    segundosDecorridos: 0,
-    minimoMinutos: TEMPO_MINIMO_PONTO_MINUTOS_PADRAO,
-  });
+  const [dialogMinimo, setDialogMinimo] = useState(DIALOGO_MINIMO_INICIAL);
 
   const coldStartTimerRef = useRef(null);
   const desmontadoRef = useRef(false);
@@ -351,13 +119,8 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     }
 
     try {
-      const [resMembros, resRanking, resConfig, resLocais, resFunc] = await Promise.allSettled([
-        axios.get(`${API_URL}/membros-presentes`, { timeout: 15000 }),
-        axios.get(`${API_URL}/ranking-membros`, { timeout: 15000 }),
-        axios.get(`${API_URL}/config-minimo-ponto`, { timeout: 15000 }),
-        axios.get(`${API_URL}/config-locais-ponto`, { timeout: 15000 }),
-        axios.get(`${API_URL}/config-funcionamento`, { timeout: 15000 }),
-      ]);
+      const { resMembros, resRanking, resConfig, resLocais, resFunc } =
+        await buscarEstadoPontoUsuario();
 
       if (desmontadoRef.current || seqAtual !== requisicaoSeqRef.current) return;
 
@@ -490,15 +253,11 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
       setEtapaAcao("api");
       agendarAvisoColdStart();
 
-      const res = await axios.post(
-        `${API_URL}/marcar-presenca`,
-        {
-          Id: Number(idAlvo),
-          latitude: coords.latitude,
-          longitude: coords.longitude,
-        },
-        { timeout: 15000 }
-      );
+      const res = await pontoUsuarioApi.marcarPresenca({
+        Id: Number(idAlvo),
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+      });
       limparColdStartTimer();
       if (desmontadoRef.current) return;
 
@@ -590,11 +349,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
           ...(coords ? { latitude: coords.latitude, longitude: coords.longitude } : {}),
         };
 
-        const res = await axios.post(
-          `${API_URL}/marcar-saida`,
-          payloadSaida,
-          { timeout: 15000 }
-        );
+        const res = await pontoUsuarioApi.marcarSaida(payloadSaida);
         limparColdStartTimer();
         if (desmontadoRef.current) return;
 
@@ -778,25 +533,10 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
     });
   }
 
-  const rotuloBotao = !processandoAcao
-    ? pontoAberto
-      ? "Fechar ponto"
-      : "Abrir ponto"
-    : etapaAcao === "gps"
-      ? "Localizando..."
-      : pontoAberto
-        ? "Fechando ponto..."
-        : "Abrindo ponto...";
-
   const minimoDialogMinutos = dialogMinimo.minimoMinutos ?? minimoPontoMinutos;
-  const minimoDialogSegundos = minimoDialogMinutos * 60;
-  const tempoDecorridoTexto = formatarMinutosSegundos(dialogMinimo.segundosDecorridos);
-  const tempoRestanteTexto = formatarMinutosSegundos(
-    Math.max(0, minimoDialogSegundos - dialogMinimo.segundosDecorridos)
-  );
 
   return (
-    <ThemeProvider theme={theme}>
+    <ThemeProvider theme={pontoUsuarioTheme}>
       <Box sx={{ mt: 1.5, width: "100%" }}>
         <Collapse in={alerta.open}>
           <Alert severity={alerta.severity} onClose={fecharAlerta} sx={{ mb: 1.5 }}>
@@ -804,190 +544,29 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
           </Alert>
         </Collapse>
 
-        <Dialog
+        <DialogoMinimoPonto
           open={dialogMinimo.open}
-          onClose={handleContinuarPontoAberto}
-          maxWidth="xs"
-          fullWidth
-        >
-          <DialogTitle sx={{ fontWeight: 700, color: "#4d4b5f" }}>
-            Ponto com menos de {minimoDialogMinutos} minuto(s)
-          </DialogTitle>
-          <DialogContent>
-            <DialogContentText sx={{ color: "#333" }}>
-              Seu ponto está aberto há <strong>{tempoDecorridoTexto}</strong> (faltam{" "}
-              <strong>{tempoRestanteTexto}</strong> para atingir o mínimo de{" "}
-              <strong>{minimoDialogMinutos} minuto(s)</strong>).
-              <br />
-              <br />
-              Se fechar agora, o registro será encerrado <strong>sem contabilizar as horas</strong>. O que você deseja fazer?
-            </DialogContentText>
-          </DialogContent>
-          <DialogActions sx={{ flexDirection: "column", gap: 1, px: 3, pb: 2.5 }}>
-            <Button
-              type="button"
-              variant="contained"
-              color="secondary"
-              fullWidth
-              disabled={processandoAcao}
-              onClick={handleConfirmarFecharSemHoras}
-              sx={{ fontWeight: 700 }}
-            >
-              Fechar o ponto e não contabilizar as horas
-            </Button>
-            <Button
-              type="button"
-              variant="outlined"
-              color="primary"
-              fullWidth
-              disabled={processandoAcao}
-              onClick={handleContinuarPontoAberto}
-              sx={{ fontWeight: 700 }}
-            >
-              Continuar com o ponto aberto
-            </Button>
-          </DialogActions>
-        </Dialog>
+          segundosDecorridos={dialogMinimo.segundosDecorridos}
+          minimoMinutos={minimoDialogMinutos}
+          processandoAcao={processandoAcao}
+          onContinuarAberto={handleContinuarPontoAberto}
+          onConfirmarFecharSemHoras={handleConfirmarFecharSemHoras}
+        />
 
-        {carregando && !membroAberto && !perfilMembro ? (
-          <Box sx={{ display: "flex", justifyContent: "center", py: 3 }}>
-            <CircularProgress size={28} color="primary" />
-          </Box>
-        ) : (
-          <Box
-            sx={{
-              display: "flex",
-              flexDirection: "column",
-              alignItems: "center",
-              gap: 1.5,
-              pb: 1,
-            }}
-          >
-            <Card
-              sx={{
-                width: "100%",
-                maxWidth: { xs: "100%", sm: 340 },
-                borderRadius: "12px",
-                boxShadow:
-                  "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
-              }}
-            >
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: 1.5,
-                  p: 1.5,
-                }}
-              >
-                <Avatar
-                  src=""
-                  sx={{
-                    borderRadius: 2.5,
-                    width: 44,
-                    height: 44,
-                    bgcolor: pontoAberto ? "primary.main" : "#4d4b5f",
-                    color: "#fff",
-                    fontWeight: 700,
-                    fontSize: "0.95rem",
-                    flexShrink: 0,
-                  }}
-                >
-                  {obterIniciais(nomeExibido)}
-                </Avatar>
-                <Box sx={{ minWidth: 0, flex: 1 }}>
-                  <Typography
-                    variant="subtitle2"
-                    fontWeight={700}
-                    color="#4d4b5f"
-                    noWrap
-                    title={nomeExibido}
-                  >
-                    {nomeExibido}
-                  </Typography>
-                  <Typography
-                    variant="caption"
-                    color="#696c6f"
-                    display="block"
-                    noWrap
-                    title={cargoExibido || (pontoAberto ? "Ponto aberto" : "Ponto fechado")}
-                  >
-                    {cargoExibido ||
-                      (pontoAberto
-                        ? "Ponto aberto na sede"
-                        : `Ponto fechado • Mínimo: ${minimoPontoMinutos} min`)}
-                  </Typography>
-                </Box>
-              </Box>
-
-              <Divider />
-
-              <Box
-                sx={{
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  px: 1.5,
-                  py: 1.25,
-                }}
-              >
-                <Box sx={{ width: "100%", textAlign: "center" }}>
-                  <Typography
-                    variant="caption"
-                    color="text.secondary"
-                    sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
-                  >
-                    {pontoAberto ? "Horas em aberto" : "Status atual"}
-                  </Typography>
-                  <Box
-                    sx={{
-                      fontSize: { xs: "0.95rem", sm: "1rem" },
-                      fontWeight: 700,
-                      color: "#222",
-                      mt: 0.25,
-                      "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
-                        fontSize: "inherit",
-                        fontWeight: "inherit",
-                        margin: 0,
-                      },
-                    }}
-                  >
-                    {pontoAberto ? (
-                      <Relogio horas={membroAberto.horas} Entrada={membroAberto.Entrada} />
-                    ) : (
-                      `Pronto para abrir (mín. ${minimoPontoMinutos} min)`
-                    )}
-                  </Box>
-                </Box>
-              </Box>
-            </Card>
-
-            <Box
-              sx={{
-                width: "100%",
-                maxWidth: { xs: "100%", sm: 340 },
-              }}
-            >
-              <Button
-                type="button"
-                color={pontoAberto ? "secondary" : "primary"}
-                variant="contained"
-                fullWidth
-                disabled={processandoAcao || carregando || !usuarioAtivoId}
-                onClick={pontoAberto ? handleFecharPonto : handleAbrirPonto}
-                sx={{
-                  fontWeight: 700,
-                  py: 1.25,
-                  boxShadow: pontoAberto
-                    ? "0 4px 12px rgba(219, 86, 43, 0.35)"
-                    : "0 4px 12px rgba(255, 165, 0, 0.35)",
-                }}
-              >
-                {rotuloBotao}
-              </Button>
-            </Box>
-          </Box>
-        )}
+        <CardResumoPonto
+          carregando={carregando}
+          membroAberto={membroAberto}
+          perfilMembro={perfilMembro}
+          pontoAberto={pontoAberto}
+          nomeExibido={nomeExibido}
+          cargoExibido={cargoExibido}
+          minimoPontoMinutos={minimoPontoMinutos}
+          processandoAcao={processandoAcao}
+          etapaAcao={etapaAcao}
+          usuarioAtivoId={usuarioAtivoId}
+          onAbrirPonto={handleAbrirPonto}
+          onFecharPonto={handleFecharPonto}
+        />
       </Box>
     </ThemeProvider>
   );

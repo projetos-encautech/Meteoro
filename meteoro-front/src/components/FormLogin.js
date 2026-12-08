@@ -1,164 +1,42 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import Card from "@mui/material/Card";
-import Button from "@mui/material/Button";
 import CssBaseline from "@mui/material/CssBaseline";
-import TextField from "@mui/material/TextField";
 import Box from "@mui/material/Box";
 import Container from "@mui/material/Container";
-import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
-import IconButton from "@mui/material/IconButton";
-import InputAdornment from "@mui/material/InputAdornment";
-import Visibility from "@mui/icons-material/Visibility";
-import VisibilityOff from "@mui/icons-material/VisibilityOff";
-import { ThemeProvider, createTheme } from "@mui/material/styles";
+import { ThemeProvider } from "@mui/material/styles";
 import Alert from "@mui/material/Alert";
 import Collapse from "@mui/material/Collapse";
 
-import axios from "axios";
 import logoEncautech from "../img/Logo.png";
+import {
+  CHAVE_USUARIO_ATIVO,
+  CHAVE_ADMIN_SESSAO,
+  EVENTO_SESSAO_ATUALIZADA,
+  salvarUsuarioAtivoSessao,
+  obterUsuarioAtivoSessao,
+  obterAdminSessao,
+  authTheme,
+} from "../utils/authHelpers";
+import {
+  COLD_START_DELAY_MS,
+  extrairIdUsuario,
+  extrairIsAdmin,
+  registrarLogAuth,
+  authApi,
+  normalizarEmailLog,
+} from "../services/authService";
+import ModoLoginForm from "./login/ModoLoginForm";
+import RecuperarSenhaForm from "./login/RecuperarSenhaForm";
 
-const API_URL = "https://meteoro-mxev.onrender.com";
-export const CHAVE_USUARIO_ATIVO = "meteoro_usuario_ativo";
-export const CHAVE_ADMIN_SESSAO = "meteoro_usuario_admin";
-export const EVENTO_SESSAO_ATUALIZADA = "meteoro:sessao-atualizada";
-const COLD_START_DELAY_MS = 3500;
-
-function normalizarFlagAdmin(valor) {
-  if (valor === true || valor === 1 || valor === "1" || String(valor).toLowerCase() === "true") {
-    return "1";
-  }
-  if (valor === false || valor === 0 || valor === "0" || String(valor).toLowerCase() === "false") {
-    return "0";
-  }
-  return null;
-}
-
-export function salvarUsuarioAtivoSessao(id, isAdmin = undefined) {
-  try {
-    if (id !== null && id !== undefined && String(id).trim() !== "") {
-      sessionStorage.setItem(CHAVE_USUARIO_ATIVO, String(id));
-      const flagNormalizada = normalizarFlagAdmin(isAdmin);
-      if (flagNormalizada !== null) {
-        sessionStorage.setItem(CHAVE_ADMIN_SESSAO, flagNormalizada);
-      } else if (sessionStorage.getItem(CHAVE_ADMIN_SESSAO) === null) {
-        sessionStorage.setItem(CHAVE_ADMIN_SESSAO, "0");
-      }
-    } else {
-      sessionStorage.removeItem(CHAVE_USUARIO_ATIVO);
-      sessionStorage.removeItem(CHAVE_ADMIN_SESSAO);
-    }
-  } catch {
-    // Ignora falhas de acesso ao sessionStorage em modos restritos
-  }
-  window.dispatchEvent(new Event(EVENTO_SESSAO_ATUALIZADA));
-}
-
-export function obterUsuarioAtivoSessao() {
-  try {
-    return sessionStorage.getItem(CHAVE_USUARIO_ATIVO) || null;
-  } catch {
-    return null;
-  }
-}
-
-export function obterAdminSessao() {
-  try {
-    if (!sessionStorage.getItem(CHAVE_USUARIO_ATIVO)) {
-      return false;
-    }
-    return sessionStorage.getItem(CHAVE_ADMIN_SESSAO) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function extrairIdUsuario(data) {
-  if (!data) return null;
-  if (Array.isArray(data)) {
-    return data[0]?.Id ?? data[0]?.id ?? null;
-  }
-  return (
-    data?.Id ??
-    data?.id ??
-    data?.usuario?.Id ??
-    data?.usuario?.id ??
-    data?.user?.Id ??
-    data?.user?.id ??
-    null
-  );
-}
-
-function extrairIsAdmin(data) {
-  if (!data) return false;
-  const fonte = Array.isArray(data) ? data[0] : data;
-  const candidato =
-    fonte?.isAdmin ??
-    fonte?.is_admin ??
-    fonte?.admin ??
-    fonte?.usuario?.isAdmin ??
-    fonte?.usuario?.is_admin ??
-    fonte?.usuario?.admin ??
-    fonte?.user?.isAdmin ??
-    fonte?.user?.is_admin ??
-    fonte?.user?.admin ??
-    0;
-
-  return normalizarFlagAdmin(candidato) === "1";
-}
-
-function normalizarEmailLog(email) {
-  return String(email || "").trim().toLowerCase() || null;
-}
-
-function registrarLogAuth(acao, status = "info", detalhes = {}, usuarioId = null) {
-  const idSessao = usuarioId ?? obterUsuarioAtivoSessao();
-  const payload = {
-    ...(idSessao ? { usuarioId: Number(idSessao) } : {}),
-    origem: "FormLogin",
-    acao: String(acao),
-    status: String(status),
-    detalhes,
-    ocorridoEm: new Date().toISOString(),
-  };
-
-  console.info("[LOG_AUTH]", payload);
-
-  axios
-    .post(`${API_URL}/logs-usuario`, payload, { timeout: 5000 })
-    .catch(() => {
-      // Falha no envio do log não deve interromper o fluxo de autenticação
-    });
-}
-
-const theme = createTheme({
-  palette: {
-    mode: "light",
-    primary: {
-      main: "#ffa500",
-    },
-    secondary: {
-      main: "#db562b",
-    },
-  },
-  components: {
-    MuiButton: { defaultProps: { size: "large" } },
-    MuiButtonGroup: { defaultProps: { size: "large" } },
-    MuiCheckbox: { defaultProps: { size: "large" } },
-    MuiFab: { defaultProps: { size: "large" } },
-    MuiFormControl: { defaultProps: { margin: "dense", size: "medium" } },
-    MuiFormHelperText: { defaultProps: { margin: "dense" } },
-    MuiIconButton: { defaultProps: { size: "medium" } },
-    MuiInputBase: { defaultProps: { margin: "dense" } },
-    MuiInputLabel: { defaultProps: { margin: "dense" } },
-    MuiRadio: { defaultProps: { size: "large" } },
-    MuiSwitch: { defaultProps: { size: "large" } },
-    MuiTextField: { defaultProps: { margin: "dense", size: "medium" } },
-  },
-  shape: {
-    borderRadius: 16,
-  },
-});
+export {
+  CHAVE_USUARIO_ATIVO,
+  CHAVE_ADMIN_SESSAO,
+  EVENTO_SESSAO_ATUALIZADA,
+  salvarUsuarioAtivoSessao,
+  obterUsuarioAtivoSessao,
+  obterAdminSessao,
+};
 
 const AlertMessage = ({ open, severity, content, handleClose }) => (
   <Collapse in={open}>
@@ -256,11 +134,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
       setNovaSenha("");
       setModo("confirmar");
       try {
-        const codRes = await axios.post(
-          `${API_URL}/esqueci-senha`,
-          { email: emailDestino },
-          { timeout: 15000 }
-        );
+        const codRes = await authApi.solicitarCodigoSenha(emailDestino);
         if (desmontadoRef.current) return;
         registrarLogAuth("envio_codigo_primeiro_acesso", "sucesso", {
           email: emailLimpo,
@@ -309,11 +183,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
     agendarAvisoColdStart();
 
     try {
-      const res = await axios.post(
-        `${API_URL}/login`,
-        { email: email.trim(), senha },
-        { timeout: 15000 }
-      );
+      const res = await authApi.login(email, senha);
       limparColdStartTimer();
       if (desmontadoRef.current) return;
 
@@ -439,11 +309,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
     registrarLogAuth("solicitar_codigo_senha_iniciado", "tentativa", { email: emailLimpo });
     agendarAvisoColdStart();
     try {
-      const res = await axios.post(
-        `${API_URL}/esqueci-senha`,
-        { email: emailReset.trim() },
-        { timeout: 15000 }
-      );
+      const res = await authApi.solicitarCodigoSenha(emailReset);
       limparColdStartTimer();
       if (desmontadoRef.current) return;
       registrarLogAuth("solicitar_codigo_senha", "sucesso", { email: emailLimpo });
@@ -494,15 +360,11 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
     registrarLogAuth("redefinir_senha_iniciado", "tentativa", { email: emailLimpo });
     agendarAvisoColdStart();
     try {
-      const res = await axios.post(
-        `${API_URL}/redefinir-senha`,
-        {
-          email: emailReset.trim(),
-          codigo: codigoLimpo,
-          novaSenha,
-        },
-        { timeout: 15000 }
-      );
+      const res = await authApi.redefinirSenha({
+        email: emailReset,
+        codigo: codigoLimpo,
+        novaSenha,
+      });
       limparColdStartTimer();
       if (desmontadoRef.current) return;
       registrarLogAuth("redefinir_senha", "sucesso", { email: emailLimpo });
@@ -529,7 +391,7 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
   }
 
   return (
-    <ThemeProvider theme={theme}>
+    <ThemeProvider theme={authTheme}>
       <CssBaseline />
       <Container
         component="main"
@@ -593,208 +455,34 @@ function Formlogin({ onAutenticado, onPresencaRegistrada }) {
             handleClose={handleCloseAlert}
           />
 
-          {modo === "login" && (
-            <Box component="form" onSubmit={handelEntrar} noValidate sx={{ width: "100%" }}>
-              <TextField
-                margin="normal"
-                type="email"
-                required
-                fullWidth
-                id="Email"
-                label="Email"
-                name="Email"
-                autoComplete="email"
-                placeholder="nome@encautech.com"
-                value={email}
-                disabled={autenticando}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-              <TextField
-                margin="normal"
-                name="Senha"
-                type={mostrarSenha ? "text" : "password"}
-                required
-                fullWidth
-                id="Senha"
-                label="Senha"
-                autoComplete="current-password"
-                value={senha}
-                disabled={autenticando}
-                onChange={(e) => setSenha(e.target.value)}
-                InputProps={{
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton
-                        aria-label="Alternar visibilidade da senha"
-                        onClick={() => setMostrarSenha((prev) => !prev)}
-                        edge="end"
-                        disabled={autenticando}
-                      >
-                        {mostrarSenha ? <VisibilityOff /> : <Visibility />}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
-                }}
-              />
-
-              <Button
-                type="submit"
-                color="primary"
-                fullWidth
-                variant="contained"
-                disabled={autenticando}
-                sx={{ mt: 2.5, mb: 1.5, py: 1.4, fontWeight: 700 }}
-              >
-                {autenticando ? "Entrando..." : "Entrar"}
-              </Button>
-
-              <Box sx={{ textAlign: "center", mt: 1 }}>
-                <Link
-                  component="button"
-                  type="button"
-                  variant="body2"
-                  disabled={autenticando}
-                  onClick={() => trocarModo("solicitar")}
-                >
-                  Trocar / esqueci minha senha
-                </Link>
-              </Box>
-            </Box>
-          )}
-
-          {modo === "solicitar" && (
-            <Box component="form" onSubmit={handleSolicitarCodigo} noValidate sx={{ width: "100%" }}>
-              <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
-                Enviar código por e-mail
-              </Typography>
-              <TextField
-                margin="normal"
-                type="email"
-                required
-                fullWidth
-                autoComplete="email"
-                label="Seu e-mail (@encautech.com)"
-                value={emailReset}
-                disabled={enviandoReset}
-                onChange={(e) => setEmailReset(e.target.value)}
-              />
-              <Button
-                type="submit"
-                color="primary"
-                fullWidth
-                variant="contained"
-                disabled={enviandoReset}
-                sx={{ mt: 2, mb: 1.5, py: 1.4, fontWeight: 700 }}
-              >
-                {enviandoReset ? "Enviando..." : "Enviar código"}
-              </Button>
-              <Box sx={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 1, mt: 1 }}>
-                <Link
-                  component="button"
-                  type="button"
-                  variant="body2"
-                  disabled={enviandoReset}
-                  onClick={() => trocarModo("confirmar")}
-                >
-                  Já tenho o código
-                </Link>
-                <Link
-                  component="button"
-                  type="button"
-                  variant="body2"
-                  disabled={enviandoReset}
-                  onClick={() => trocarModo("login")}
-                >
-                  Voltar ao login
-                </Link>
-              </Box>
-            </Box>
-          )}
-
-          {modo === "confirmar" && (
-            <Box component="form" onSubmit={handleRedefinirSenha} noValidate sx={{ width: "100%" }}>
-              <Typography variant="subtitle1" sx={{ mb: 1, fontWeight: 600 }}>
-                Confirmar código e nova senha
-              </Typography>
-              <TextField
-                margin="normal"
-                type="email"
-                required
-                fullWidth
-                autoComplete="email"
-                label="Email"
-                value={emailReset}
-                disabled={enviandoReset}
-                onChange={(e) => setEmailReset(e.target.value)}
-              />
-              <TextField
-                margin="normal"
-                type="text"
-                required
-                fullWidth
-                label="Código de 6 dígitos"
-                value={codigoReset}
-                disabled={enviandoReset}
-                onChange={(e) => setCodigoReset(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                inputProps={{ inputMode: "numeric", pattern: "[0-9]*", maxLength: 6 }}
-              />
-              <TextField
-                margin="normal"
-                type={mostrarNovaSenha ? "text" : "password"}
-                required
-                fullWidth
-                autoComplete="new-password"
-                label="Nova senha"
-                helperText="Mínimo de 6 caracteres"
-                value={novaSenha}
-                disabled={enviandoReset}
-                onChange={(e) => setNovaSenha(e.target.value)}
-                InputProps={{
-                  endAdornment: (
-                    <InputAdornment position="end">
-                      <IconButton
-                        aria-label="Alternar visibilidade da nova senha"
-                        onClick={() => setMostrarNovaSenha((prev) => !prev)}
-                        edge="end"
-                        disabled={enviandoReset}
-                      >
-                        {mostrarNovaSenha ? <VisibilityOff /> : <Visibility />}
-                      </IconButton>
-                    </InputAdornment>
-                  ),
-                }}
-              />
-              <Button
-                type="submit"
-                color="primary"
-                fullWidth
-                variant="contained"
-                disabled={enviandoReset}
-                sx={{ mt: 2, mb: 1.5, py: 1.4, fontWeight: 700 }}
-              >
-                {enviandoReset ? "Salvando..." : "Salvar nova senha"}
-              </Button>
-              <Box sx={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 1, mt: 1 }}>
-                <Link
-                  component="button"
-                  type="button"
-                  variant="body2"
-                  disabled={enviandoReset}
-                  onClick={() => trocarModo("solicitar")}
-                >
-                  Reenviar código
-                </Link>
-                <Link
-                  component="button"
-                  type="button"
-                  variant="body2"
-                  disabled={enviandoReset}
-                  onClick={() => trocarModo("login")}
-                >
-                  Voltar ao login
-                </Link>
-              </Box>
-            </Box>
+          {modo === "login" ? (
+            <ModoLoginForm
+              email={email}
+              senha={senha}
+              mostrarSenha={mostrarSenha}
+              autenticando={autenticando}
+              onChangeEmail={setEmail}
+              onChangeSenha={setSenha}
+              onToggleMostrarSenha={() => setMostrarSenha((prev) => !prev)}
+              onSubmit={handelEntrar}
+              onTrocarModo={trocarModo}
+            />
+          ) : (
+            <RecuperarSenhaForm
+              modo={modo}
+              emailReset={emailReset}
+              codigoReset={codigoReset}
+              novaSenha={novaSenha}
+              mostrarNovaSenha={mostrarNovaSenha}
+              enviandoReset={enviandoReset}
+              onChangeEmailReset={setEmailReset}
+              onChangeCodigoReset={setCodigoReset}
+              onChangeNovaSenha={setNovaSenha}
+              onToggleMostrarNovaSenha={() => setMostrarNovaSenha((prev) => !prev)}
+              onSubmitSolicitar={handleSolicitarCodigo}
+              onSubmitRedefinir={handleRedefinirSenha}
+              onTrocarModo={trocarModo}
+            />
           )}
         </Card>
       </Container>
