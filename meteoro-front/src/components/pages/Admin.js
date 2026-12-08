@@ -1727,8 +1727,16 @@ function Admin() {
 
                 <Divider sx={{ my: 2.5 }} />
 
-                {/* Cards no mobile */}
-                <Stack spacing={1.5} sx={{ display: { xs: "flex", md: "none" } }}>
+                {/* Cards no mobile com limite vertical e rolagem */}
+                <Stack
+                  spacing={1.5}
+                  sx={{
+                    display: { xs: "flex", md: "none" },
+                    maxHeight: 420,
+                    overflowY: "auto",
+                    pr: 0.5,
+                  }}
+                >
                   {locaisPermitidos.length === 0 ? (
                     <Paper variant="outlined" sx={{ p: 2, textAlign: "center" }}>
                       <Typography variant="body2" color="text.secondary">
@@ -1740,7 +1748,7 @@ function Admin() {
                       const ativo = Number(local.Ativo) === 1;
                       const podeAlterar = Number(local.Id) > 0;
                       return (
-                        <Paper key={local.Id} variant="outlined" sx={{ p: 2 }}>
+                        <Paper key={local.Id} variant="outlined" sx={{ p: 2, flexShrink: 0 }}>
                           <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 1 }}>
                             <Box>
                               <Typography variant="subtitle2" fontWeight={700}>
@@ -1788,9 +1796,16 @@ function Admin() {
                   )}
                 </Stack>
 
-                {/* Tabela no desktop */}
-                <TableContainer sx={{ display: { xs: "none", md: "block" } }}>
-                  <Table size="small">
+                {/* Tabela no desktop com limite vertical e rolagem */}
+                <TableContainer
+                  sx={{
+                    display: { xs: "none", md: "block" },
+                    maxHeight: 420,
+                    overflowY: "auto",
+                    overflowX: "auto",
+                  }}
+                >
+                  <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow>
                         <TableCell><strong>Local</strong></TableCell>
