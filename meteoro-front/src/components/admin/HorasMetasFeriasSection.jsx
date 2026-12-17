@@ -21,39 +21,139 @@ import IconButton from "@mui/material/IconButton";
 import DeleteOutlineIcon from "@mui/icons-material/DeleteOutline";
 import { formatarDataISO } from "../../utils/adminHelpers";
 
+const ANO_MIN = 1900;
+const ANO_MAX = 2100;
+
+function formatarMascaraBR(valor) {
+  const digitos = String(valor ?? "").replace(/\D/g, "").slice(0, 8);
+  const dia = digitos.slice(0, 2);
+  const mes = digitos.slice(2, 4);
+  const ano = digitos.slice(4, 8);
+
+  if (digitos.length <= 2) return dia;
+  if (digitos.length <= 4) return `${dia}/${mes}`;
+  return `${dia}/${mes}/${ano}`;
+}
+
+function isoParaBr(valor) {
+  const texto = String(valor ?? "").trim();
+  const matchISO = /^(\d{4})-(\d{2})-(\d{2})/.exec(texto);
+  if (matchISO) {
+    return `${matchISO[3]}/${matchISO[2]}/${matchISO[1]}`;
+  }
+  return formatarMascaraBR(texto);
+}
+
+function brParaIso(dataBR) {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(dataBR || "").trim());
+  if (!match) return "";
+
+  const [, diaStr, mesStr, anoStr] = match;
+  const dia = Number(diaStr);
+  const mes = Number(mesStr);
+  const ano = Number(anoStr);
+
+  if (ano < ANO_MIN || ano > ANO_MAX) return "";
+  if (mes < 1 || mes > 12) return "";
+
+  const ultimoDiaMes = new Date(ano, mes, 0).getDate();
+  if (dia < 1 || dia > ultimoDiaMes) return "";
+
+  return `${anoStr}-${mesStr}-${diaStr}`;
+}
+
+function validarDataBR(dataBR) {
+  const limpo = String(dataBR || "").trim();
+  if (!limpo) return "";
+  if (limpo.length < 10) return "Use o formato dd/mm/aaaa";
+
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(limpo);
+  if (!match) return "Data inválida (dd/mm/aaaa)";
+
+  const dia = Number(match[1]);
+  const mes = Number(match[2]);
+  const ano = Number(match[3]);
+
+  if (ano < ANO_MIN || ano > ANO_MAX) {
+    return `Ano deve estar entre ${ANO_MIN} e ${ANO_MAX}`;
+  }
+  if (mes < 1 || mes > 12) {
+    return "Mês deve estar entre 01 e 12";
+  }
+
+  const ultimoDiaMes = new Date(ano, mes, 0).getDate();
+  if (dia < 1 || dia > ultimoDiaMes) {
+    return "Dia inválido para o mês informado";
+  }
+
+  return "";
+}
+
+function CampoDataBR({
+  label,
+  value,
+  disabled,
+  onChange,
+  helperTextPadrao = "Formato dd/mm/aaaa",
+}) {
+  const textoBR = isoParaBr(value);
+  const erroValidacao = validarDataBR(textoBR);
+
+  return (
+    <TextField
+      fullWidth
+      size="small"
+      type="text"
+      inputMode="numeric"
+      label={label}
+      placeholder="dd/mm/aaaa"
+      InputLabelProps={{ shrink: true }}
+      value={textoBR}
+      disabled={disabled}
+      error={Boolean(erroValidacao)}
+      helperText={erroValidacao || helperTextPadrao}
+      onChange={(e) => {
+        const mascarado = formatarMascaraBR(e?.target?.value ?? "");
+        const iso = brParaIso(mascarado);
+        onChange(iso || mascarado);
+      }}
+    />
+  );
+}
+
 function HorasMetasFeriasSection({
-  registrosDia,
-  pontosAbertosCount,
-  contabilizarAoFechar,
+  registrosDia = [],
+  pontosAbertosCount = 0,
+  contabilizarAoFechar = false,
   onChangeContabilizarAoFechar,
-  membros,
-  usuarioSelecionadoId,
-  modoAjuste,
-  horasAjuste,
-  salvandoHoras,
-  zerandoHoras,
-  bloqueadoHoras,
+  membros = [],
+  usuarioSelecionadoId = "",
+  modoAjuste = "somar",
+  horasAjuste = "",
+  salvandoHoras = false,
+  zerandoHoras = false,
+  bloqueadoHoras = false,
   onChangeUsuarioSelecionado,
   onChangeModoAjuste,
   onChangeHorasAjuste,
   onAjustarHoras,
   onZerarHoras,
-  semanaInicio,
-  metaHorasSemana,
-  motivoSemana,
-  salvandoSemana,
-  semanasConfiguradas,
+  semanaInicio = "",
+  metaHorasSemana = "4",
+  motivoSemana = "",
+  salvandoSemana = false,
+  semanasConfiguradas = [],
   onChangeSemanaInicio,
   onChangeMetaHorasSemana,
   onChangeMotivoSemana,
   onConfigurarSemana,
-  usuarioFeriasId,
-  dataInicioFerias,
-  dataFimFerias,
-  descricaoFerias,
-  salvandoFerias,
-  removendoFeriasId,
-  periodosFerias,
+  usuarioFeriasId = "",
+  dataInicioFerias = "",
+  dataFimFerias = "",
+  descricaoFerias = "",
+  salvandoFerias = false,
+  removendoFeriasId = null,
+  periodosFerias = [],
   onChangeUsuarioFerias,
   onChangeDataInicioFerias,
   onChangeDataFimFerias,
@@ -61,6 +161,16 @@ function HorasMetasFeriasSection({
   onCadastrarFerias,
   onRemoverFerias,
 }) {
+  const listaRegistrosDia = Array.isArray(registrosDia) ? registrosDia : [];
+  const listaMembros = Array.isArray(membros) ? membros : [];
+  const listaSemanas = Array.isArray(semanasConfiguradas) ? semanasConfiguradas : [];
+  const listaFerias = Array.isArray(periodosFerias) ? periodosFerias : [];
+
+  const handleChangeAbrangencia = (e) => {
+    const proximoValor = e?.target?.value ?? "";
+    onChangeUsuarioFerias(String(proximoValor));
+  };
+
   return (
     <>
       <Grid container spacing={3} sx={{ mb: 3 }}>
@@ -71,7 +181,11 @@ function HorasMetasFeriasSection({
             </Typography>
             <Divider sx={{ mb: 2 }} />
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mb: 2 }}>
-              <Chip label={`Registros hoje: ${registrosDia.length}`} color="primary" variant="outlined" />
+              <Chip
+                label={`Registros hoje: ${listaRegistrosDia.length}`}
+                color="primary"
+                variant="outlined"
+              />
               <Chip
                 label={`Pontos abertos: ${pontosAbertosCount}`}
                 color={pontosAbertosCount > 0 ? "warning" : "success"}
@@ -80,7 +194,7 @@ function HorasMetasFeriasSection({
             <FormControlLabel
               control={
                 <Checkbox
-                  checked={contabilizarAoFechar}
+                  checked={Boolean(contabilizarAoFechar)}
                   disabled={zerandoHoras}
                   onChange={(e) => onChangeContabilizarAoFechar(e.target.checked)}
                 />
@@ -110,11 +224,11 @@ function HorasMetasFeriasSection({
                     fullWidth
                     size="small"
                     label="Membro"
-                    value={usuarioSelecionadoId}
+                    value={usuarioSelecionadoId ?? ""}
                     disabled={bloqueadoHoras}
                     onChange={(e) => onChangeUsuarioSelecionado(e.target.value)}
                   >
-                    {membros.map((m) => (
+                    {listaMembros.map((m) => (
                       <MenuItem key={m.Id} value={String(m.Id)}>
                         {m.Nome} ({m.Cargo}) — Total atual: {m.horas || "00:00:00"}
                       </MenuItem>
@@ -241,15 +355,11 @@ function HorasMetasFeriasSection({
             <Box component="form" onSubmit={onConfigurarSemana}>
               <Grid container spacing={2}>
                 <Grid item xs={12} sm={6}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    type="date"
+                  <CampoDataBR
                     label="Segunda-feira da Semana"
-                    InputLabelProps={{ shrink: true }}
-                    value={semanaInicio}
+                    value={semanaInicio ?? ""}
                     disabled={salvandoSemana}
-                    onChange={(e) => onChangeSemanaInicio(e.target.value)}
+                    onChange={onChangeSemanaInicio}
                   />
                 </Grid>
                 <Grid item xs={12} sm={6}>
@@ -275,7 +385,7 @@ function HorasMetasFeriasSection({
                     size="small"
                     label="Motivo / Observação (opcional)"
                     placeholder="Ex.: Semana de provas, Hackathon, Recesso..."
-                    value={motivoSemana}
+                    value={motivoSemana ?? ""}
                     disabled={salvandoSemana}
                     onChange={(e) => onChangeMotivoSemana(e.target.value)}
                   />
@@ -294,13 +404,13 @@ function HorasMetasFeriasSection({
               </Grid>
             </Box>
 
-            {semanasConfiguradas.length > 0 && (
+            {listaSemanas.length > 0 && (
               <Box sx={{ mt: 2 }}>
                 <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                  Semanas Configuradas
+                  Semanas Configuradas ({listaSemanas.length})
                 </Typography>
-                <TableContainer sx={{ overflowX: "auto" }}>
-                  <Table size="small">
+                <TableContainer sx={{ maxHeight: 260, overflowY: "auto", overflowX: "auto" }}>
+                  <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow>
                         <TableCell><strong>Início</strong></TableCell>
@@ -309,7 +419,7 @@ function HorasMetasFeriasSection({
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {semanasConfiguradas.map((sem) => (
+                      {listaSemanas.map((sem) => (
                         <TableRow key={String(sem.semana_inicio)}>
                           <TableCell>{formatarDataISO(sem.semana_inicio)}</TableCell>
                           <TableCell>
@@ -342,12 +452,12 @@ function HorasMetasFeriasSection({
                     fullWidth
                     size="small"
                     label="Abrangência"
-                    value={usuarioFeriasId}
+                    value={usuarioFeriasId ?? ""}
                     disabled={salvandoFerias}
-                    onChange={(e) => onChangeUsuarioFerias(e.target.value)}
+                    onChange={handleChangeAbrangencia}
                   >
                     <MenuItem value="">Férias Coletivas (Todos os membros)</MenuItem>
-                    {membros.map((m) => (
+                    {listaMembros.map((m) => (
                       <MenuItem key={m.Id} value={String(m.Id)}>
                         Individual: {m.Nome} ({m.Cargo})
                       </MenuItem>
@@ -355,27 +465,19 @@ function HorasMetasFeriasSection({
                   </TextField>
                 </Grid>
                 <Grid item xs={12} sm={6}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    type="date"
+                  <CampoDataBR
                     label="Data Início"
-                    InputLabelProps={{ shrink: true }}
-                    value={dataInicioFerias}
+                    value={dataInicioFerias ?? ""}
                     disabled={salvandoFerias}
-                    onChange={(e) => onChangeDataInicioFerias(e.target.value)}
+                    onChange={onChangeDataInicioFerias}
                   />
                 </Grid>
                 <Grid item xs={12} sm={6}>
-                  <TextField
-                    fullWidth
-                    size="small"
-                    type="date"
+                  <CampoDataBR
                     label="Data Fim"
-                    InputLabelProps={{ shrink: true }}
-                    value={dataFimFerias}
+                    value={dataFimFerias ?? ""}
                     disabled={salvandoFerias}
-                    onChange={(e) => onChangeDataFimFerias(e.target.value)}
+                    onChange={onChangeDataFimFerias}
                   />
                 </Grid>
                 <Grid item xs={12}>
@@ -384,7 +486,7 @@ function HorasMetasFeriasSection({
                     size="small"
                     label="Descrição"
                     placeholder="Ex.: Férias acadêmicas, Recesso de fim de ano..."
-                    value={descricaoFerias}
+                    value={descricaoFerias ?? ""}
                     disabled={salvandoFerias}
                     onChange={(e) => onChangeDescricaoFerias(e.target.value)}
                   />
@@ -403,13 +505,19 @@ function HorasMetasFeriasSection({
               </Grid>
             </Box>
 
-            {periodosFerias.length > 0 && (
+            {listaFerias.length > 0 && (
               <Box sx={{ mt: 2 }}>
                 <Typography variant="subtitle2" sx={{ mb: 1 }}>
-                  Períodos Cadastrados
+                  Períodos Cadastrados ({listaFerias.length})
                 </Typography>
-                <TableContainer sx={{ overflowX: "auto" }}>
-                  <Table size="small">
+                <TableContainer
+                  sx={{
+                    maxHeight: 280,
+                    overflowY: "auto",
+                    overflowX: "auto",
+                  }}
+                >
+                  <Table size="small" stickyHeader>
                     <TableHead>
                       <TableRow>
                         <TableCell><strong>Membro</strong></TableCell>
@@ -419,7 +527,7 @@ function HorasMetasFeriasSection({
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {periodosFerias.map((pf) => (
+                      {listaFerias.map((pf) => (
                         <TableRow key={pf.Id}>
                           <TableCell>{pf.NomeUsuario || "Coletivo"}</TableCell>
                           <TableCell>

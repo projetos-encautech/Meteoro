@@ -22,11 +22,103 @@ const {
     horaHHMMSSParaSegundos,
     formatarSegundosParaHHMMSS,
     calcularDiferencaHHMMSS,
+    formatarDataBR,
     obterIntervaloSemanaBrasilia,
 } = require('../utils/formatters');
-const { autenticarAdmin, registrarAuditoriaAdmin } = require('../utils/auth');
+const { autenticarAdmin, registrarAuditoriaAdmin, enviarEmailBrevo } = require('../utils/auth');
 const { obterConfigExpediente } = require('../utils/weeklyHours');
 const { limparLogsAntigos } = require('../jobs/scheduler');
+
+async function notificarFeriasCadastradas({ usuarioId, dataInicio, dataFim, descricao }) {
+    const periodoBR = `${formatarDataBR(dataInicio)} a ${formatarDataBR(dataFim)}`;
+    const descricaoTexto = descricao || 'Férias';
+    const ehColetiva = !usuarioId;
+
+    const destinatarios = await new Promise((resolve, reject) => {
+        if (ehColetiva) {
+            db.query(
+                `
+                SELECT Id, Nome, Email
+                FROM Usuario
+                WHERE Email IS NOT NULL
+                  AND TRIM(Email) <> ''
+                `,
+                (err, rows) => {
+                    if (err) return reject(err);
+                    resolve(rows || []);
+                }
+            );
+        } else {
+            db.query(
+                `
+                SELECT Id, Nome, Email
+                FROM Usuario
+                WHERE Id = ?
+                  AND Email IS NOT NULL
+                  AND TRIM(Email) <> ''
+                LIMIT 1
+                `,
+                [usuarioId],
+                (err, rows) => {
+                    if (err) return reject(err);
+                    resolve(rows || []);
+                }
+            );
+        }
+    });
+
+    if (!destinatarios.length) {
+        return { tipo: ehColetiva ? 'coletiva' : 'individual', totalAlvos: 0, enviados: 0, falhas: 0 };
+    }
+
+    let enviados = 0;
+    let falhas = 0;
+
+    for (const membro of destinatarios) {
+        const assunto = ehColetiva
+            ? `Férias Coletivas Cadastradas (${periodoBR}) - Meteoro (Encautech)`
+            : `Férias Individuais Cadastradas (${periodoBR}) - Meteoro (Encautech)`;
+
+        const introducao = ehColetiva
+            ? 'Foi cadastrado um período de <strong>férias coletivas</strong> para todos os membros da Encautech.'
+            : 'Foi cadastrado um período de <strong>férias individuais</strong> para você na Encautech.';
+
+        try {
+            await enviarEmailBrevo({
+                toEmail: membro.Email.trim(),
+                toName: membro.Nome,
+                subject: assunto,
+                htmlContent: `
+                    <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                        <h2>${ehColetiva ? 'Férias Coletivas' : 'Férias Individuais'} - Meteoro</h2>
+                        <p>Olá, <strong>${membro.Nome}</strong>.</p>
+                        <p>${introducao}</p>
+                        <ul>
+                            <li><strong>Período:</strong> ${periodoBR}</li>
+                            <li><strong>Meta durante o período:</strong> 0h</li>
+                            <li><strong>Descrição:</strong> ${descricaoTexto}</li>
+                        </ul>
+                        <p>Durante o período informado, a meta semanal fica definida como 0h.</p>
+                    </div>
+                `,
+            });
+            enviados += 1;
+        } catch (mailErr) {
+            falhas += 1;
+            console.error(
+                `Erro ao enviar e-mail de férias (${ehColetiva ? 'coletiva' : 'individual'}) para ${membro.Email}:`,
+                mailErr?.response?.data || mailErr?.message || mailErr
+            );
+        }
+    }
+
+    return {
+        tipo: ehColetiva ? 'coletiva' : 'individual',
+        totalAlvos: destinatarios.length,
+        enviados,
+        falhas,
+    };
+}
 
 function criarRotasAdmin() {
     const router = express.Router();
@@ -776,25 +868,39 @@ function criarRotasAdmin() {
             if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
             if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
+            const descricaoLimpa = descricao ? String(descricao).trim() : 'Férias';
             const sql = 'INSERT INTO PeriodosFerias (IdUsuario, data_inicio, data_fim, descricao) VALUES (?, ?, ?, ?)';
 
             db.query(
                 sql,
-                [idUsuarioLimpo, dataInicio, dataFim, descricao ? String(descricao).trim() : 'Férias'],
-                (err) => {
+                [idUsuarioLimpo, dataInicio, dataFim, descricaoLimpa],
+                async (err) => {
                     if (err) {
                         console.error('Erro ao cadastrar período de férias:', err);
                         return res.status(500).json({ message: 'Erro ao cadastrar período de férias.' });
                     }
+
                     registrarAuditoriaAdmin(
                         admin,
                         'CADASTRAR_FERIAS',
                         `alvo=${idUsuarioLimpo ? `usuarioId=${idUsuarioLimpo}` : 'COLETIVO'}, periodo=${dataInicio}..${dataFim}`
                     );
+
+                    const notificacao = await notificarFeriasCadastradas({
+                        usuarioId: idUsuarioLimpo,
+                        dataInicio,
+                        dataFim,
+                        descricao: descricaoLimpa,
+                    });
+
+                    const dataInicioBR = formatarDataBR(dataInicio);
+                    const dataFimBR = formatarDataBR(dataFim);
+
                     return res.json({
                         message: idUsuarioLimpo
-                            ? `Férias individuais cadastradas de ${dataInicio} até ${dataFim}.`
-                            : `Férias coletivas cadastradas de ${dataInicio} até ${dataFim}.`,
+                            ? `Férias individuais cadastradas de ${dataInicioBR} até ${dataFimBR}. E-mails enviados: ${notificacao.enviados}/${notificacao.totalAlvos}.`
+                            : `Férias coletivas cadastradas de ${dataInicioBR} até ${dataFimBR}. E-mails enviados: ${notificacao.enviados}/${notificacao.totalAlvos}.`,
+                        notificacao,
                     });
                 }
             );
