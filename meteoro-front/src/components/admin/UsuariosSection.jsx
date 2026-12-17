@@ -432,9 +432,9 @@ function UsuariosSection({
         </TableContainer>
       </Paper>
 
-      <Grid container spacing={3} sx={{ mb: 3 }}>
+      <Grid container spacing={3} alignItems="flex-start" sx={{ mb: 3 }}>
         <Grid item xs={12} md={6}>
-          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 } }}>
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
               <Typography variant="h6" fontWeight={600}>
                 Cargos ({cargosLista.length})
@@ -480,7 +480,7 @@ function UsuariosSection({
               </Stack>
             </Box>
 
-            <TableContainer sx={{ maxHeight: 260, overflowY: "auto", overflowX: "auto" }}>
+            <TableContainer sx={{ maxHeight: 240, overflowY: "auto", overflowX: "auto" }}>
               <Table size="small" stickyHeader>
                 <TableHead>
                   <TableRow>
@@ -529,7 +529,7 @@ function UsuariosSection({
         </Grid>
 
         <Grid item xs={12} md={6}>
-          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 }, height: "100%" }}>
+          <Paper elevation={2} sx={{ p: { xs: 2, md: 3 } }}>
             <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "center", mb: 1 }}>
               <Typography variant="h6" fontWeight={600}>
                 Departamentos ({departamentosLista.length})
@@ -587,7 +587,7 @@ function UsuariosSection({
               </Stack>
             </Box>
 
-            <TableContainer sx={{ maxHeight: 260, overflowY: "auto", overflowX: "auto" }}>
+            <TableContainer sx={{ maxHeight: 240, overflowY: "auto", overflowX: "auto" }}>
               <Table size="small" stickyHeader>
                 <TableHead>
                   <TableRow>
