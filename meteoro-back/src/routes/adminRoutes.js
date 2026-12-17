@@ -29,6 +29,72 @@ const { autenticarAdmin, registrarAuditoriaAdmin, enviarEmailBrevo } = require('
 const { obterConfigExpediente } = require('../utils/weeklyHours');
 const { limparLogsAntigos } = require('../jobs/scheduler');
 
+async function listarMembrosComEmail() {
+    return new Promise((resolve, reject) => {
+        db.query(
+            `
+            SELECT Id, Nome, Email
+            FROM Usuario
+            WHERE Email IS NOT NULL
+              AND TRIM(Email) <> ''
+            `,
+            (err, rows) => {
+                if (err) return reject(err);
+                resolve(rows || []);
+            }
+        );
+    });
+}
+
+async function notificarMetaSemanalConfigurada({ semanaInicio, metaHoras, motivo }) {
+    const semanaBR = formatarDataBR(semanaInicio);
+    const motivoTexto = motivo ? String(motivo).trim() : 'Não informado';
+    const destinatarios = await listarMembrosComEmail();
+
+    if (!destinatarios.length) {
+        return { totalAlvos: 0, enviados: 0, falhas: 0 };
+    }
+
+    let enviados = 0;
+    let falhas = 0;
+
+    for (const membro of destinatarios) {
+        try {
+            await enviarEmailBrevo({
+                toEmail: membro.Email.trim(),
+                toName: membro.Nome,
+                subject: `Atualização de Meta Semanal (${metaHoras}h - semana de ${semanaBR}) - Meteoro (Encautech)`,
+                htmlContent: `
+                    <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #222;">
+                        <h2>Meta Semanal Atualizada - Meteoro</h2>
+                        <p>Olá, <strong>${membro.Nome}</strong>.</p>
+                        <p>A meta semanal da Encautech foi atualizada para a semana com início em <strong>${semanaBR}</strong>.</p>
+                        <ul>
+                            <li><strong>Início da semana:</strong> ${semanaBR}</li>
+                            <li><strong>Nova meta semanal:</strong> ${metaHoras}h</li>
+                            <li><strong>Motivo / Observação:</strong> ${motivoTexto}</li>
+                        </ul>
+                        <p>Fique atento aos prazos e registros de ponto no sistema Meteoro.</p>
+                    </div>
+                `,
+            });
+            enviados += 1;
+        } catch (mailErr) {
+            falhas += 1;
+            console.error(
+                `Erro ao enviar e-mail de meta semanal para ${membro.Email}:`,
+                mailErr?.response?.data || mailErr?.message || mailErr
+            );
+        }
+    }
+
+    return {
+        totalAlvos: destinatarios.length,
+        enviados,
+        falhas,
+    };
+}
+
 async function notificarFeriasCadastradas({ usuarioId, dataInicio, dataFim, descricao }) {
     const periodoBR = `${formatarDataBR(dataInicio)} a ${formatarDataBR(dataFim)}`;
     const descricaoTexto = descricao || 'Férias';
@@ -36,18 +102,7 @@ async function notificarFeriasCadastradas({ usuarioId, dataInicio, dataFim, desc
 
     const destinatarios = await new Promise((resolve, reject) => {
         if (ehColetiva) {
-            db.query(
-                `
-                SELECT Id, Nome, Email
-                FROM Usuario
-                WHERE Email IS NOT NULL
-                  AND TRIM(Email) <> ''
-                `,
-                (err, rows) => {
-                    if (err) return reject(err);
-                    resolve(rows || []);
-                }
-            );
+            listarMembrosComEmail().then(resolve).catch(reject);
         } else {
             db.query(
                 `
@@ -829,21 +884,63 @@ function criarRotasAdmin() {
             if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
             if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
+            const motivoLimpo = motivo ? String(motivo).trim() : null;
             const sql = `
                 INSERT INTO SemanasMeta (semana_inicio, meta_horas, motivo)
                 VALUES (?, ?, ?)
                 ON DUPLICATE KEY UPDATE meta_horas = VALUES(meta_horas), motivo = VALUES(motivo)
             `;
 
-            db.query(sql, [semanaInicio, metaNumero, motivo ? String(motivo).trim() : null], (err) => {
+            db.query(sql, [semanaInicio, metaNumero, motivoLimpo], async (err) => {
                 if (err) {
                     console.error('Erro ao configurar meta semanal:', err);
                     return res.status(500).json({ message: 'Erro ao salvar configuração da semana.' });
                 }
-                registrarAuditoriaAdmin(admin, 'CONFIGURAR_SEMANA', `semanaInicio=${semanaInicio}, metaHoras=${metaNumero}`);
-                return res.json({
-                    message: `Meta da semana (${semanaInicio}) definida para ${metaNumero}h.`,
+
+                registrarAuditoriaAdmin(
+                    admin,
+                    'CONFIGURAR_SEMANA',
+                    `semanaInicio=${semanaInicio}, metaHoras=${metaNumero}`
+                );
+
+                const notificacao = await notificarMetaSemanalConfigurada({
+                    semanaInicio,
+                    metaHoras: metaNumero,
+                    motivo: motivoLimpo,
                 });
+
+                const semanaBR = formatarDataBR(semanaInicio);
+
+                return res.json({
+                    message: `Meta da semana (${semanaBR}) definida para ${metaNumero}h. E-mails enviados: ${notificacao.enviados}/${notificacao.totalAlvos}.`,
+                    notificacao,
+                });
+            });
+        });
+    });
+
+    router.post('/admin/remover-semana', adminLimiter, (req, res) => {
+        const { semanaInicio } = req.body || {};
+        const semanaTexto = String(semanaInicio || '').slice(0, 10);
+
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(semanaTexto)) {
+            return res.status(400).json({ message: 'Informe uma data válida de início da semana (YYYY-MM-DD).' });
+        }
+
+        autenticarAdmin(req.body, (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            db.query('DELETE FROM SemanasMeta WHERE semana_inicio = ?', [semanaTexto], (err, result) => {
+                if (err) {
+                    console.error('Erro ao remover semana configurada:', err);
+                    return res.status(500).json({ message: 'Erro ao remover configuração da semana.' });
+                }
+                if (!result || result.affectedRows === 0) {
+                    return res.status(404).json({ message: 'Configuração de semana não encontrada.' });
+                }
+                registrarAuditoriaAdmin(admin, 'REMOVER_SEMANA', `semanaInicio=${semanaTexto}`);
+                return res.json({ message: `Configuração da semana (${formatarDataBR(semanaTexto)}) removida com sucesso.` });
             });
         });
     });

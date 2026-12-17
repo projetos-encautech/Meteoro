@@ -38,6 +38,7 @@ import {
   normalizarDiasForm,
   formatarResumoExpedienteFront,
   formatarDetalhesLog,
+  formatarDataISO,
   obterDepartamentoUsuario,
   obterSegundaFeiraAtualBrasilia,
 } from "../../utils/adminHelpers";
@@ -113,6 +114,7 @@ function Admin() {
   const [metaHorasSemana, setMetaHorasSemana] = useState("4");
   const [motivoSemana, setMotivoSemana] = useState("");
   const [salvandoSemana, setSalvandoSemana] = useState(false);
+  const [removendoSemanaInicio, setRemovendoSemanaInicio] = useState(null);
 
   const [usuarioFeriasId, setUsuarioFeriasId] = useState("");
   const [dataInicioFerias, setDataInicioFerias] = useState("");
@@ -1000,6 +1002,49 @@ function Admin() {
     }
   };
 
+  const executarRemocaoSemana = async (chaveSemana) => {
+    if (!chaveSemana || removendoSemanaInicio || !idAdminSessao) return;
+
+    setRemovendoSemanaInicio(chaveSemana);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const res = await adminApi.removerSemana({
+        adminUsuarioId: idAdminSessao,
+        semanaInicio: chaveSemana,
+      });
+
+      limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "remover_semana", "sucesso", {
+        semanaInicio: chaveSemana,
+      });
+      mostrarAlerta("success", res.data?.message || "Configuração da semana removida.");
+      await carregarDadosAdmin(true);
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao remover semana configurada:", err);
+      tratarErroAdmin(err, "Erro ao remover configuração da semana.", "remover_semana");
+    } finally {
+      limparColdStartTimer();
+      setRemovendoSemanaInicio(null);
+    }
+  };
+
+  const handleRemoverSemana = (chaveSemana) => {
+    if (!chaveSemana || removendoSemanaInicio || !idAdminSessao) return;
+
+    abrirConfirmacao({
+      titulo: "Remover semana configurada",
+      mensagem: "Tem certeza que deseja excluir esta configuração de meta semanal?",
+      destaque: `Início da semana: ${formatarDataISO(chaveSemana)}`,
+      textoConfirmar: "Excluir semana",
+      textoCancelar: "Manter semana",
+      corConfirmar: "secondary",
+      acao: () => executarRemocaoSemana(chaveSemana),
+    });
+  };
+
   const handleCadastrarFerias = async (e) => {
     e.preventDefault();
     if (salvandoFerias || !idAdminSessao) return;
@@ -1323,11 +1368,13 @@ function Admin() {
                   metaHorasSemana={metaHorasSemana}
                   motivoSemana={motivoSemana}
                   salvandoSemana={salvandoSemana}
+                  removendoSemanaInicio={removendoSemanaInicio}
                   semanasConfiguradas={semanasConfiguradas}
                   onChangeSemanaInicio={setSemanaInicio}
                   onChangeMetaHorasSemana={setMetaHorasSemana}
                   onChangeMotivoSemana={setMotivoSemana}
                   onConfigurarSemana={handleConfigurarSemana}
+                  onRemoverSemana={handleRemoverSemana}
                   usuarioFeriasId={usuarioFeriasId}
                   dataInicioFerias={dataInicioFerias}
                   dataFimFerias={dataFimFerias}

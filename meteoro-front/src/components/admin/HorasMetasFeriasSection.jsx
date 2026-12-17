@@ -143,11 +143,13 @@ function HorasMetasFeriasSection({
   metaHorasSemana = "4",
   motivoSemana = "",
   salvandoSemana = false,
+  removendoSemanaInicio = null,
   semanasConfiguradas = [],
   onChangeSemanaInicio,
   onChangeMetaHorasSemana,
   onChangeMotivoSemana,
   onConfigurarSemana,
+  onRemoverSemana,
   usuarioFeriasId = "",
   dataInicioFerias = "",
   dataFimFerias = "",
@@ -426,18 +428,32 @@ function HorasMetasFeriasSection({
                         <TableCell><strong>Início</strong></TableCell>
                         <TableCell><strong>Meta</strong></TableCell>
                         <TableCell><strong>Motivo</strong></TableCell>
+                        <TableCell align="right"><strong>Ação</strong></TableCell>
                       </TableRow>
                     </TableHead>
                     <TableBody>
-                      {listaSemanas.map((sem) => (
-                        <TableRow key={String(sem.semana_inicio)}>
-                          <TableCell>{formatarDataISO(sem.semana_inicio)}</TableCell>
-                          <TableCell>
-                            <Chip label={`${sem.meta_horas}h`} size="small" color="primary" />
-                          </TableCell>
-                          <TableCell>{sem.motivo || "-"}</TableCell>
-                        </TableRow>
-                      ))}
+                      {listaSemanas.map((sem) => {
+                        const chaveSemana = String(sem.semana_inicio || "").slice(0, 10);
+                        return (
+                          <TableRow key={chaveSemana || String(sem.semana_inicio)}>
+                            <TableCell>{formatarDataISO(sem.semana_inicio)}</TableCell>
+                            <TableCell>
+                              <Chip label={`${sem.meta_horas}h`} size="small" color="primary" />
+                            </TableCell>
+                            <TableCell>{sem.motivo || "-"}</TableCell>
+                            <TableCell align="right">
+                              <IconButton
+                                size="small"
+                                color="error"
+                                disabled={removendoSemanaInicio === chaveSemana}
+                                onClick={() => onRemoverSemana && onRemoverSemana(chaveSemana)}
+                              >
+                                <DeleteOutlineIcon fontSize="small" />
+                              </IconButton>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
                     </TableBody>
                   </Table>
                 </TableContainer>
