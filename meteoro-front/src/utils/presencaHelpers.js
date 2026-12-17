@@ -196,3 +196,20 @@ export function obterIniciais(nome) {
   if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
   return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
 }
+
+export function formatarCargoDiretoria(user) {
+  if (!user || typeof user !== "object") return "";
+  const cargo = String(user.Cargo ?? user.cargo ?? "").trim();
+  const diretoria = String(
+    user.Departamento ??
+      user.departamento ??
+      user.Diretoria ??
+      user.diretoria ??
+      user.Setor ??
+      user.setor ??
+      ""
+  ).trim();
+
+  if (cargo && diretoria) return `${cargo} - ${diretoria}`;
+  return cargo || diretoria;
+}

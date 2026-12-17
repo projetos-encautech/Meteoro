@@ -219,3 +219,32 @@ export function obterIniciais(nome) {
   if (partes.length === 1) return partes[0].slice(0, 2).toUpperCase();
   return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
 }
+
+export function formatarCargoDiretoria(membro, fallbackMembro = null) {
+  const origem = membro || fallbackMembro || {};
+  const cargo = String(
+    membro?.Cargo ??
+      membro?.cargo ??
+      fallbackMembro?.Cargo ??
+      fallbackMembro?.cargo ??
+      ""
+  ).trim();
+  const diretoria = String(
+    origem.Departamento ??
+      origem.departamento ??
+      origem.Diretoria ??
+      origem.diretoria ??
+      origem.Setor ??
+      origem.setor ??
+      fallbackMembro?.Departamento ??
+      fallbackMembro?.departamento ??
+      fallbackMembro?.Diretoria ??
+      fallbackMembro?.diretoria ??
+      fallbackMembro?.Setor ??
+      fallbackMembro?.setor ??
+      ""
+  ).trim();
+
+  if (cargo && diretoria) return `${cargo} - ${diretoria}`;
+  return cargo || diretoria;
+}

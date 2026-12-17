@@ -27,6 +27,7 @@ import {
   obterMensagemErroGeolocalizacao,
   obterPosicaoComFallback,
   calcularSegundosDesdeEntrada,
+  formatarCargoDiretoria,
 } from "../../utils/pontoUsuarioHelpers";
 import CardResumoPonto from "../usuario/CardResumoPonto";
 import DialogoMinimoPonto from "../usuario/DialogoMinimoPonto";
@@ -51,7 +52,7 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
   const minimoPontoSegundos = minimoPontoMinutos * 60;
   const pontoAberto = Boolean(membroAberto);
   const nomeExibido = membroAberto?.Nome || perfilMembro?.Nome || `Membro #${usuarioAtivoId || ""}`;
-  const cargoExibido = membroAberto?.Cargo || perfilMembro?.Cargo || "";
+  const cargoExibido = formatarCargoDiretoria(membroAberto, perfilMembro);
 
   const limparColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current) {
@@ -431,8 +432,8 @@ function FormUsuario({ atualizacaoKey = 0, onPontoAlterado }) {
       agendarAvisoColdStart,
       fetchEstadoUsuario,
       limparColdStartTimer,
-      membroAberto?.Email,
-      perfilMembro?.Email,
+      membroAberto,
+      perfilMembro,
       minimoPontoMinutos,
       mostrarAlerta,
       onPontoAlterado,

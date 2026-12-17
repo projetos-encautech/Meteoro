@@ -19,6 +19,22 @@ function obterIniciais(nome) {
   return `${partes[0][0] || ""}${partes[partes.length - 1][0] || ""}`.toUpperCase();
 }
 
+function formatarCargoDiretoria(user) {
+  if (!user || typeof user !== "object") return "";
+  const cargo = String(user.Cargo ?? user.cargo ?? "").trim();
+  const diretoria = String(
+    user.Departamento ??
+      user.departamento ??
+      user.Diretoria ??
+      user.diretoria ??
+      user.Setor ??
+      user.setor ??
+      ""
+  ).trim();
+  if (cargo && diretoria) return `${cargo} - ${diretoria}`;
+  return cargo || diretoria;
+}
+
 function normalizarMetaHoras(valor) {
   const num = Number(valor ?? 4);
   return Number.isFinite(num) && num >= 0 ? num : 4;
@@ -176,6 +192,7 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
             const cumprida = Boolean(user.cumprida_semana);
             const emFerias = Boolean(user.em_ferias);
             const progresso = calcularProgressoMeta(user, meta);
+            const cargoDiretoria = formatarCargoDiretoria(user);
 
             return (
               <Box
@@ -239,9 +256,9 @@ function CardHorasFeita({ atualizacaoKey = 0 }) {
                     color="#696c6f"
                     display="block"
                     noWrap
-                    title={user.Cargo}
+                    title={cargoDiretoria}
                   >
-                    {user.Cargo}
+                    {cargoDiretoria}
                   </Typography>
 
                   <Typography

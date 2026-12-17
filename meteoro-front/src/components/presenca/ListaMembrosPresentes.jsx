@@ -10,6 +10,7 @@ import Relogio from "../Relogio";
 import {
   obterHorasAcumuladasMembro,
   obterIniciais,
+  formatarCargoDiretoria,
 } from "../../utils/presencaHelpers";
 
 function ListaMembrosPresentes({
@@ -84,124 +85,128 @@ function ListaMembrosPresentes({
           py: 0.25,
         }}
       >
-        {userData.map((user, index) => (
-          <Card
-            key={`${user.Id ?? "ponto"}-${index}`}
-            sx={{
-              width: "100%",
-              flexShrink: 0,
-              borderRadius: "12px",
-              boxShadow:
-                "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
-            }}
-          >
-            <Box
+        {userData.map((user, index) => {
+          const cargoDiretoria = formatarCargoDiretoria(user);
+
+          return (
+            <Card
+              key={`${user.Id ?? "ponto"}-${index}`}
               sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1.5,
-                p: 1.5,
+                width: "100%",
+                flexShrink: 0,
+                borderRadius: "12px",
+                boxShadow:
+                  "0 2px 4px -2px rgba(0,0,0,0.2), 0 4px 16px -2px rgba(0, 0, 0, 0.14)",
               }}
             >
-              <Avatar
-                src=""
+              <Box
                 sx={{
-                  borderRadius: 2.5,
-                  width: 44,
-                  height: 44,
-                  bgcolor: "primary.main",
-                  color: "#fff",
-                  fontWeight: 700,
-                  fontSize: "0.95rem",
-                  flexShrink: 0,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 1.5,
+                  p: 1.5,
                 }}
               >
-                {obterIniciais(user.Nome)}
-              </Avatar>
-              <Box sx={{ minWidth: 0, flex: 1 }}>
-                <Typography
-                  variant="subtitle2"
-                  fontWeight={700}
-                  color="#4d4b5f"
-                  noWrap
-                  title={user.Nome}
-                >
-                  {user.Nome}
-                </Typography>
-                <Typography
-                  variant="caption"
-                  color="#696c6f"
-                  display="block"
-                  noWrap
-                  title={user.Cargo}
-                >
-                  {user.Cargo}
-                </Typography>
-              </Box>
-            </Box>
-
-            <Divider />
-
-            <Box
-              sx={{
-                display: "grid",
-                gridTemplateColumns: "1fr auto 1fr",
-                alignItems: "center",
-                px: 1.25,
-                py: 1.15,
-                gap: 1,
-              }}
-            >
-              <Box sx={{ minWidth: 0, textAlign: "center" }}>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
-                >
-                  Tempo aberto
-                </Typography>
-                <Box
+                <Avatar
+                  src=""
                   sx={{
-                    fontSize: { xs: "0.92rem", sm: "0.98rem" },
+                    borderRadius: 2.5,
+                    width: 44,
+                    height: 44,
+                    bgcolor: "primary.main",
+                    color: "#fff",
                     fontWeight: 700,
-                    color: "#222",
-                    mt: 0.2,
-                    "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
-                      fontSize: "inherit",
-                      fontWeight: "inherit",
-                      margin: 0,
-                    },
+                    fontSize: "0.95rem",
+                    flexShrink: 0,
                   }}
                 >
-                  <Relogio horas={user.horas} Entrada={user.Entrada} />
+                  {obterIniciais(user.Nome)}
+                </Avatar>
+                <Box sx={{ minWidth: 0, flex: 1 }}>
+                  <Typography
+                    variant="subtitle2"
+                    fontWeight={700}
+                    color="#4d4b5f"
+                    noWrap
+                    title={user.Nome}
+                  >
+                    {user.Nome}
+                  </Typography>
+                  <Typography
+                    variant="caption"
+                    color="#696c6f"
+                    display="block"
+                    noWrap
+                    title={cargoDiretoria}
+                  >
+                    {cargoDiretoria}
+                  </Typography>
                 </Box>
               </Box>
 
-              <Divider orientation="vertical" flexItem />
+              <Divider />
 
-              <Box sx={{ minWidth: 0, textAlign: "center" }}>
-                <Typography
-                  variant="caption"
-                  color="text.secondary"
-                  sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
-                >
-                  Horas acumuladas
-                </Typography>
-                <Typography
-                  sx={{
-                    fontSize: { xs: "0.92rem", sm: "0.98rem" },
-                    fontWeight: 700,
-                    color: "#db562b",
-                    mt: 0.2,
-                  }}
-                  noWrap
-                >
-                  {obterHorasAcumuladasMembro(user)}
-                </Typography>
+              <Box
+                sx={{
+                  display: "grid",
+                  gridTemplateColumns: "1fr auto 1fr",
+                  alignItems: "center",
+                  px: 1.25,
+                  py: 1.15,
+                  gap: 1,
+                }}
+              >
+                <Box sx={{ minWidth: 0, textAlign: "center" }}>
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
+                  >
+                    Tempo aberto
+                  </Typography>
+                  <Box
+                    sx={{
+                      fontSize: { xs: "0.92rem", sm: "0.98rem" },
+                      fontWeight: 700,
+                      color: "#222",
+                      mt: 0.2,
+                      "& h1, & h2, & h3, & h4, & h5, & h6, & p": {
+                        fontSize: "inherit",
+                        fontWeight: "inherit",
+                        margin: 0,
+                      },
+                    }}
+                  >
+                    <Relogio horas={user.horas} Entrada={user.Entrada} />
+                  </Box>
+                </Box>
+
+                <Divider orientation="vertical" flexItem />
+
+                <Box sx={{ minWidth: 0, textAlign: "center" }}>
+                  <Typography
+                    variant="caption"
+                    color="text.secondary"
+                    sx={{ display: "block", fontSize: "0.68rem", fontWeight: 600 }}
+                  >
+                    Horas acumuladas
+                  </Typography>
+                  <Typography
+                    sx={{
+                      fontSize: { xs: "0.92rem", sm: "0.98rem" },
+                      fontWeight: 700,
+                      color: "#db562b",
+                      mt: 0.2,
+                    }}
+                    noWrap
+                  >
+                    {obterHorasAcumuladasMembro(user)}
+                  </Typography>
+                </Box>
               </Box>
-            </Box>
-          </Card>
-        ))}
+            </Card>
+          );
+        })}
       </Box>
 
       {proprioPontoAberto && (
