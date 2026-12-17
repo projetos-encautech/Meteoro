@@ -23,6 +23,7 @@ import { formatarDataISO } from "../../utils/adminHelpers";
 
 const ANO_MIN = 1900;
 const ANO_MAX = 2100;
+const VALOR_FERIAS_COLETIVAS = "__COLETIVO__";
 
 function formatarMascaraBR(valor) {
   const digitos = String(valor ?? "").replace(/\D/g, "").slice(0, 8);
@@ -166,9 +167,18 @@ function HorasMetasFeriasSection({
   const listaSemanas = Array.isArray(semanasConfiguradas) ? semanasConfiguradas : [];
   const listaFerias = Array.isArray(periodosFerias) ? periodosFerias : [];
 
+  const valorAbrangenciaSelect =
+    usuarioFeriasId === undefined || usuarioFeriasId === null || String(usuarioFeriasId) === ""
+      ? VALOR_FERIAS_COLETIVAS
+      : String(usuarioFeriasId);
+
   const handleChangeAbrangencia = (e) => {
-    const proximoValor = e?.target?.value ?? "";
-    onChangeUsuarioFerias(String(proximoValor));
+    const proximoValor = String(e?.target?.value ?? "");
+    if (proximoValor === VALOR_FERIAS_COLETIVAS || proximoValor === "") {
+      onChangeUsuarioFerias("");
+      return;
+    }
+    onChangeUsuarioFerias(proximoValor);
   };
 
   return (
@@ -452,11 +462,13 @@ function HorasMetasFeriasSection({
                     fullWidth
                     size="small"
                     label="Abrangência"
-                    value={usuarioFeriasId ?? ""}
+                    value={valorAbrangenciaSelect}
                     disabled={salvandoFerias}
                     onChange={handleChangeAbrangencia}
                   >
-                    <MenuItem value="">Férias Coletivas (Todos os membros)</MenuItem>
+                    <MenuItem value={VALOR_FERIAS_COLETIVAS}>
+                      Férias Coletivas (Todos os membros)
+                    </MenuItem>
                     {listaMembros.map((m) => (
                       <MenuItem key={m.Id} value={String(m.Id)}>
                         Individual: {m.Nome} ({m.Cargo})
