@@ -88,6 +88,8 @@ export const adminApi = {
     axios.post(`${API_URL}/admin/zerar-horas`, payload, { timeout: REQUEST_TIMEOUT_MS }),
   configurarSemana: (payload) =>
     axios.post(`${API_URL}/admin/configurar-semana`, payload, { timeout: REQUEST_TIMEOUT_MS }),
+  removerSemana: (payload) =>
+    axios.post(`${API_URL}/admin/remover-semana`, payload, { timeout: REQUEST_TIMEOUT_MS }),
   cadastrarFerias: (payload) =>
     axios.post(`${API_URL}/admin/ferias`, payload, { timeout: REQUEST_TIMEOUT_MS }),
   removerFerias: (payload) =>
