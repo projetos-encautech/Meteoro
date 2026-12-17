@@ -63,6 +63,8 @@ function Admin() {
   const [registrosDia, setRegistrosDia] = useState([]);
   const [membros, setMembros] = useState([]);
   const [usuariosLista, setUsuariosLista] = useState([]);
+  const [cargosLista, setCargosLista] = useState([]);
+  const [departamentosLista, setDepartamentosLista] = useState([]);
   const [semanasConfiguradas, setSemanasConfiguradas] = useState([]);
   const [periodosFerias, setPeriodosFerias] = useState([]);
   const [locaisPermitidos, setLocaisPermitidos] = useState([]);
@@ -133,6 +135,16 @@ function Admin() {
   const [primeiroLoginForm, setPrimeiroLoginForm] = useState(true);
   const [salvandoUsuario, setSalvandoUsuario] = useState(false);
   const [excluindoUsuarioId, setExcluindoUsuarioId] = useState(null);
+
+  const [editandoCargoId, setEditandoCargoId] = useState(null);
+  const [nomeCargoForm, setNomeCargoForm] = useState("");
+  const [salvandoCargo, setSalvandoCargo] = useState(false);
+  const [excluindoCargoId, setExcluindoCargoId] = useState(null);
+
+  const [editandoDepartamentoId, setEditandoDepartamentoId] = useState(null);
+  const [nomeDepartamentoForm, setNomeDepartamentoForm] = useState("");
+  const [salvandoDepartamento, setSalvandoDepartamento] = useState(false);
+  const [excluindoDepartamentoId, setExcluindoDepartamentoId] = useState(null);
 
   const [alerta, setAlerta] = useState({ open: false, severity: "info", message: "" });
   const [dialogConfirmacao, setDialogConfirmacao] = useState(DIALOGO_CONFIRMACAO_INICIAL);
@@ -225,11 +237,21 @@ function Admin() {
     setEditandoUsuarioId(null);
     setNomeUsuarioForm("");
     setEmailUsuarioForm("");
-    setCargoUsuarioForm("");
-    setDepartamentoUsuarioForm("");
+    setCargoUsuarioForm(cargosLista[0]?.Nome || "");
+    setDepartamentoUsuarioForm(DEPARTAMENTO_PADRAO);
     setSenhaUsuarioForm("");
     setIsAdminForm(false);
     setPrimeiroLoginForm(true);
+  };
+
+  const limparFormularioCargo = () => {
+    setEditandoCargoId(null);
+    setNomeCargoForm("");
+  };
+
+  const limparFormularioDepartamento = () => {
+    setEditandoDepartamentoId(null);
+    setNomeDepartamentoForm("");
   };
 
   const limparFormularioLocal = () => {
@@ -283,6 +305,16 @@ function Admin() {
     setIsAdminForm(Number(usr.isAdmin) === 1);
     setPrimeiroLoginForm(Number(usr.primeiro_login) === 1);
     formUsuarioRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const iniciarEdicaoCargo = (cargo) => {
+    setEditandoCargoId(cargo.Id);
+    setNomeCargoForm(cargo.Nome || "");
+  };
+
+  const iniciarEdicaoDepartamento = (depto) => {
+    setEditandoDepartamentoId(depto.Id);
+    setNomeDepartamentoForm(depto.Nome || "");
   };
 
   const iniciarEdicaoLocal = (local) => {
@@ -356,6 +388,8 @@ function Admin() {
           resLocais,
           resFunc,
           resLogs,
+          resCargos,
+          resDepartamentos,
         } = await buscarDadosPainelAdmin(idAdminSessao);
 
         limparColdStartTimer();
@@ -364,6 +398,10 @@ function Admin() {
 
         const listaMembros = Array.isArray(resMembros.data) ? resMembros.data : [];
         const listaUsuarios = Array.isArray(resUsuarios.data?.usuarios) ? resUsuarios.data.usuarios : [];
+        const listaCargos = Array.isArray(resCargos?.data?.cargos) ? resCargos.data.cargos : [];
+        const listaDepartamentos = Array.isArray(resDepartamentos?.data?.departamentos)
+          ? resDepartamentos.data.departamentos
+          : [];
         const listaRegistros = Array.isArray(resResumo.data?.registros) ? resResumo.data.registros : [];
         const listaLogs = Array.isArray(resLogs?.data?.logs) ? resLogs.data.logs : [];
         const encontrado =
@@ -387,8 +425,15 @@ function Admin() {
         setSemanasConfiguradas(Array.isArray(resConfigs.data?.semanas) ? resConfigs.data.semanas : []);
         setPeriodosFerias(Array.isArray(resConfigs.data?.ferias) ? resConfigs.data.ferias : []);
         setUsuariosLista(listaUsuarios);
+        setCargosLista(listaCargos);
+        setDepartamentosLista(listaDepartamentos);
         setLocaisPermitidos(Array.isArray(resLocais?.data?.locais) ? resLocais.data.locais : []);
         setLogsSistema(logsOrdenados);
+
+        if (!editandoUsuarioId) {
+          setCargoUsuarioForm((prev) => prev || listaCargos[0]?.Nome || "");
+          setDepartamentoUsuarioForm((prev) => prev || DEPARTAMENTO_PADRAO);
+        }
 
         const dadosFunc = resFunc?.data || resConfigs.data?.expediente;
         if (dadosFunc) {
@@ -434,6 +479,7 @@ function Admin() {
       limparColdStartTimer,
       tratarErroAdmin,
       usuarioSelecionadoId,
+      editandoUsuarioId,
     ]
   );
 
@@ -442,6 +488,184 @@ function Admin() {
       carregarDadosAdmin();
     }
   }, [idAdminSessao, carregarDadosAdmin]);
+
+  const handleSalvarCargo = async (e) => {
+    e.preventDefault();
+    if (salvandoCargo || zerandoHoras || !idAdminSessao) return;
+
+    const nomeLimpo = nomeCargoForm.trim();
+    const acaoLog = editandoCargoId ? "editar_cargo" : "criar_cargo";
+    if (!nomeLimpo) {
+      mostrarAlerta("warning", "Informe o nome do cargo.");
+      return;
+    }
+
+    setSalvandoCargo(true);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const res = editandoCargoId
+        ? await adminApi.editarCargo({
+            adminUsuarioId: idAdminSessao,
+            cargoId: Number(editandoCargoId),
+            nome: nomeLimpo,
+          })
+        : await adminApi.criarCargo({
+            adminUsuarioId: idAdminSessao,
+            nome: nomeLimpo,
+          });
+
+      limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, acaoLog, "sucesso", {
+        cargoId: editandoCargoId ? Number(editandoCargoId) : null,
+        nome: nomeLimpo,
+      });
+      mostrarAlerta("success", res.data?.message || "Cargo salvo com sucesso.");
+      limparFormularioCargo();
+      await carregarDadosAdmin(true);
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao salvar cargo:", err);
+      tratarErroAdmin(err, "Erro ao salvar cargo.", acaoLog);
+    } finally {
+      limparColdStartTimer();
+      setSalvandoCargo(false);
+    }
+  };
+
+  const executarExclusaoCargo = async (cargo) => {
+    if (!cargo?.Id || excluindoCargoId || !idAdminSessao) return;
+    setExcluindoCargoId(cargo.Id);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const res = await adminApi.excluirCargo({
+        adminUsuarioId: idAdminSessao,
+        cargoId: Number(cargo.Id),
+      });
+      limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "excluir_cargo", "sucesso", {
+        cargoId: Number(cargo.Id),
+        nome: cargo.Nome,
+      });
+      mostrarAlerta("success", res.data?.message || "Cargo excluído com sucesso.");
+      if (Number(editandoCargoId) === Number(cargo.Id)) {
+        limparFormularioCargo();
+      }
+      await carregarDadosAdmin(true);
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao excluir cargo:", err);
+      tratarErroAdmin(err, "Erro ao excluir cargo.", "excluir_cargo");
+    } finally {
+      limparColdStartTimer();
+      setExcluindoCargoId(null);
+    }
+  };
+
+  const handleExcluirCargo = (cargo) => {
+    if (!cargo?.Id || excluindoCargoId || !idAdminSessao) return;
+    abrirConfirmacao({
+      titulo: "Excluir cargo",
+      mensagem: "Tem certeza que deseja remover este cargo da lista?",
+      destaque: `Cargo: ${cargo.Nome}`,
+      textoConfirmar: "Excluir cargo",
+      textoCancelar: "Cancelar",
+      corConfirmar: "secondary",
+      acao: () => executarExclusaoCargo(cargo),
+    });
+  };
+
+  const handleSalvarDepartamento = async (e) => {
+    e.preventDefault();
+    if (salvandoDepartamento || zerandoHoras || !idAdminSessao) return;
+
+    const nomeLimpo = nomeDepartamentoForm.trim();
+    const acaoLog = editandoDepartamentoId ? "editar_departamento" : "criar_departamento";
+    if (!nomeLimpo) {
+      mostrarAlerta("warning", "Informe o nome do departamento.");
+      return;
+    }
+
+    setSalvandoDepartamento(true);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const res = editandoDepartamentoId
+        ? await adminApi.editarDepartamento({
+            adminUsuarioId: idAdminSessao,
+            departamentoId: Number(editandoDepartamentoId),
+            nome: nomeLimpo,
+          })
+        : await adminApi.criarDepartamento({
+            adminUsuarioId: idAdminSessao,
+            nome: nomeLimpo,
+          });
+
+      limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, acaoLog, "sucesso", {
+        departamentoId: editandoDepartamentoId ? Number(editandoDepartamentoId) : null,
+        nome: nomeLimpo,
+      });
+      mostrarAlerta("success", res.data?.message || "Departamento salvo com sucesso.");
+      limparFormularioDepartamento();
+      await carregarDadosAdmin(true);
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao salvar departamento:", err);
+      tratarErroAdmin(err, "Erro ao salvar departamento.", acaoLog);
+    } finally {
+      limparColdStartTimer();
+      setSalvandoDepartamento(false);
+    }
+  };
+
+  const executarExclusaoDepartamento = async (depto) => {
+    if (!depto?.Id || excluindoDepartamentoId || !idAdminSessao) return;
+    setExcluindoDepartamentoId(depto.Id);
+    fecharAlerta();
+    agendarAvisoColdStart();
+
+    try {
+      const res = await adminApi.excluirDepartamento({
+        adminUsuarioId: idAdminSessao,
+        departamentoId: Number(depto.Id),
+      });
+      limparColdStartTimer();
+      registrarLogAdmin(idAdminSessao, "excluir_departamento", "sucesso", {
+        departamentoId: Number(depto.Id),
+        nome: depto.Nome,
+      });
+      mostrarAlerta("success", res.data?.message || "Departamento excluído com sucesso.");
+      if (Number(editandoDepartamentoId) === Number(depto.Id)) {
+        limparFormularioDepartamento();
+      }
+      await carregarDadosAdmin(true);
+    } catch (err) {
+      limparColdStartTimer();
+      console.error("Erro ao excluir departamento:", err);
+      tratarErroAdmin(err, "Erro ao excluir departamento.", "excluir_departamento");
+    } finally {
+      limparColdStartTimer();
+      setExcluindoDepartamentoId(null);
+    }
+  };
+
+  const handleExcluirDepartamento = (depto) => {
+    if (!depto?.Id || excluindoDepartamentoId || !idAdminSessao) return;
+    abrirConfirmacao({
+      titulo: "Excluir departamento",
+      mensagem: "Tem certeza que deseja remover este departamento da lista?",
+      destaque: `Departamento: ${depto.Nome}`,
+      textoConfirmar: "Excluir departamento",
+      textoCancelar: "Cancelar",
+      corConfirmar: "secondary",
+      acao: () => executarExclusaoDepartamento(depto),
+    });
+  };
 
   const handleSalvarFuncionamento = async (e) => {
     e.preventDefault();
@@ -1333,6 +1557,16 @@ function Admin() {
                   buscaUsuario={buscaUsuario}
                   usuariosLista={usuariosLista}
                   usuariosFiltrados={usuariosFiltrados}
+                  cargosLista={cargosLista}
+                  editandoCargoId={editandoCargoId}
+                  nomeCargoForm={nomeCargoForm}
+                  salvandoCargo={salvandoCargo}
+                  excluindoCargoId={excluindoCargoId}
+                  departamentosLista={departamentosLista}
+                  editandoDepartamentoId={editandoDepartamentoId}
+                  nomeDepartamentoForm={nomeDepartamentoForm}
+                  salvandoDepartamento={salvandoDepartamento}
+                  excluindoDepartamentoId={excluindoDepartamentoId}
                   onChangeBuscaUsuario={setBuscaUsuario}
                   onChangeNomeUsuario={setNomeUsuarioForm}
                   onChangeEmailUsuario={setEmailUsuarioForm}
@@ -1345,6 +1579,16 @@ function Admin() {
                   onSalvarUsuario={handleSalvarUsuario}
                   onIniciarEdicaoUsuario={iniciarEdicaoUsuario}
                   onExcluirUsuario={handleExcluirUsuario}
+                  onChangeNomeCargo={setNomeCargoForm}
+                  onIniciarEdicaoCargo={iniciarEdicaoCargo}
+                  onCancelarEdicaoCargo={limparFormularioCargo}
+                  onSalvarCargo={handleSalvarCargo}
+                  onExcluirCargo={handleExcluirCargo}
+                  onChangeNomeDepartamento={setNomeDepartamentoForm}
+                  onIniciarEdicaoDepartamento={iniciarEdicaoDepartamento}
+                  onCancelarEdicaoDepartamento={limparFormularioDepartamento}
+                  onSalvarDepartamento={handleSalvarDepartamento}
+                  onExcluirDepartamento={handleExcluirDepartamento}
                 />
 
                 <HorasMetasFeriasSection

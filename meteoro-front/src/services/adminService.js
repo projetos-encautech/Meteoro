@@ -38,6 +38,8 @@ export async function buscarDadosPainelAdmin(idAdminSessao) {
     resLocais,
     resFunc,
     resLogs,
+    resCargos,
+    resDepartamentos,
   ] = await Promise.all([
     axios.post(`${API_URL}/admin/resumo-dia`, payloadAdmin, { timeout: REQUEST_TIMEOUT_MS }),
     axios.get(`${API_URL}/ranking-membros`, { timeout: REQUEST_TIMEOUT_MS }),
@@ -48,6 +50,10 @@ export async function buscarDadosPainelAdmin(idAdminSessao) {
     axios.get(`${API_URL}/config-funcionamento`, { timeout: REQUEST_TIMEOUT_MS }).catch(() => null),
     axios
       .post(`${API_URL}/admin/logs/listar`, { ...payloadAdmin, limite: 200 }, { timeout: REQUEST_TIMEOUT_MS })
+      .catch(() => null),
+    axios.post(`${API_URL}/admin/cargos/listar`, payloadAdmin, { timeout: REQUEST_TIMEOUT_MS }).catch(() => null),
+    axios
+      .post(`${API_URL}/admin/departamentos/listar`, payloadAdmin, { timeout: REQUEST_TIMEOUT_MS })
       .catch(() => null),
   ]);
 
@@ -60,6 +66,8 @@ export async function buscarDadosPainelAdmin(idAdminSessao) {
     resLocais,
     resFunc,
     resLogs,
+    resCargos,
+    resDepartamentos,
   };
 }
 
@@ -94,4 +102,16 @@ export const adminApi = {
     axios.post(`${API_URL}/admin/ferias`, payload, { timeout: REQUEST_TIMEOUT_MS }),
   removerFerias: (payload) =>
     axios.post(`${API_URL}/admin/remover-ferias`, payload, { timeout: REQUEST_TIMEOUT_MS }),
+  criarCargo: (payload) =>
+    axios.post(`${API_URL}/admin/cargos/criar`, payload, { timeout: REQUEST_TIMEOUT_MS }),
+  editarCargo: (payload) =>
+    axios.post(`${API_URL}/admin/cargos/editar`, payload, { timeout: REQUEST_TIMEOUT_MS }),
+  excluirCargo: (payload) =>
+    axios.post(`${API_URL}/admin/cargos/excluir`, payload, { timeout: REQUEST_TIMEOUT_MS }),
+  criarDepartamento: (payload) =>
+    axios.post(`${API_URL}/admin/departamentos/criar`, payload, { timeout: REQUEST_TIMEOUT_MS }),
+  editarDepartamento: (payload) =>
+    axios.post(`${API_URL}/admin/departamentos/editar`, payload, { timeout: REQUEST_TIMEOUT_MS }),
+  excluirDepartamento: (payload) =>
+    axios.post(`${API_URL}/admin/departamentos/excluir`, payload, { timeout: REQUEST_TIMEOUT_MS }),
 };

@@ -29,6 +29,75 @@ const { autenticarAdmin, registrarAuditoriaAdmin, enviarEmailBrevo } = require('
 const { obterConfigExpediente } = require('../utils/weeklyHours');
 const { limparLogsAntigos } = require('../jobs/scheduler');
 
+let tabelasCatalogoProntas = false;
+
+function queryProm(sql, params = []) {
+    return new Promise((resolve, reject) => {
+        db.query(sql, params, (err, rows) => {
+            if (err) return reject(err);
+            resolve(rows);
+        });
+    });
+}
+
+async function garantirTabelasCargosEDepartamentos() {
+    if (tabelasCatalogoProntas) return;
+
+    await queryProm(`
+        CREATE TABLE IF NOT EXISTS Cargos (
+            Id INT AUTO_INCREMENT PRIMARY KEY,
+            Nome VARCHAR(255) NOT NULL UNIQUE,
+            CriadoEm TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await queryProm(`
+        CREATE TABLE IF NOT EXISTS Departamentos (
+            Id INT AUTO_INCREMENT PRIMARY KEY,
+            Nome VARCHAR(255) NOT NULL UNIQUE,
+            CriadoEm TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    const deptPadrao = DEPARTAMENTO_PADRAO || 'Geral';
+    await queryProm(
+        `INSERT IGNORE INTO Departamentos (Nome) VALUES (?)`,
+        [deptPadrao]
+    );
+
+    const cargosExistentes = await queryProm(`
+        SELECT DISTINCT TRIM(Cargo) AS Nome
+        FROM Usuario
+        WHERE Cargo IS NOT NULL AND TRIM(Cargo) <> ''
+    `);
+
+    for (const item of cargosExistentes || []) {
+        if (item?.Nome) {
+            await queryProm(
+                `INSERT IGNORE INTO Cargos (Nome) VALUES (?)`,
+                [String(item.Nome).trim()]
+            );
+        }
+    }
+
+    const deptosExistentes = await queryProm(`
+        SELECT DISTINCT TRIM(Departamento) AS Nome
+        FROM Usuario
+        WHERE Departamento IS NOT NULL AND TRIM(Departamento) <> ''
+    `);
+
+    for (const item of deptosExistentes || []) {
+        if (item?.Nome) {
+            await queryProm(
+                `INSERT IGNORE INTO Departamentos (Nome) VALUES (?)`,
+                [String(item.Nome).trim()]
+            );
+        }
+    }
+
+    tabelasCatalogoProntas = true;
+}
+
 async function listarMembrosComEmail() {
     return new Promise((resolve, reject) => {
         db.query(
@@ -931,7 +1000,7 @@ function criarRotasAdmin() {
             if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
             if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
 
-            db.query('DELETE FROM SemanasMeta WHERE semana_inicio = ?', [semanaTexto], (err, result) => {
+            db.query('DELETE FROM SemanasMeta WHERE DATE(semana_inicio) = ?', [semanaTexto], (err, result) => {
                 if (err) {
                     console.error('Erro ao remover semana configurada:', err);
                     return res.status(500).json({ message: 'Erro ao remover configuração da semana.' });
@@ -1050,6 +1119,266 @@ function criarRotasAdmin() {
                 registrarAuditoriaAdmin(admin, 'REMOVER_FERIAS', `feriasId=${idFeriasLimpo}`);
                 return res.json({ message: 'Período de férias removido com sucesso.' });
             });
+        });
+    });
+
+    router.post('/admin/cargos/listar', adminLimiter, (req, res) => {
+        autenticarAdmin(req.body, async (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            try {
+                await garantirTabelasCargosEDepartamentos();
+                const cargos = await queryProm('SELECT Id, Nome FROM Cargos ORDER BY Nome ASC');
+                return res.json({ cargos: cargos || [] });
+            } catch (err) {
+                console.error('Erro ao listar cargos:', err);
+                return res.status(500).json({ message: 'Erro ao buscar cargos cadastrados.' });
+            }
+        });
+    });
+
+    router.post('/admin/cargos/criar', adminLimiter, (req, res) => {
+        const nomeLimpo = String(req.body?.nome || '').trim();
+        if (!nomeLimpo) {
+            return res.status(400).json({ message: 'Informe o nome do cargo.' });
+        }
+
+        autenticarAdmin(req.body, async (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            try {
+                await garantirTabelasCargosEDepartamentos();
+                const duplicado = await queryProm(
+                    'SELECT Id FROM Cargos WHERE LOWER(TRIM(Nome)) = LOWER(?) LIMIT 1',
+                    [nomeLimpo]
+                );
+                if (duplicado && duplicado.length > 0) {
+                    return res.status(409).json({ message: 'Já existe um cargo cadastrado com este nome.' });
+                }
+
+                const result = await queryProm('INSERT INTO Cargos (Nome) VALUES (?)', [nomeLimpo]);
+                registrarAuditoriaAdmin(admin, 'CRIAR_CARGO', `id=${result.insertId}, nome=${nomeLimpo}`);
+                return res.status(201).json({
+                    message: `Cargo "${nomeLimpo}" cadastrado com sucesso.`,
+                    id: result.insertId,
+                });
+            } catch (err) {
+                console.error('Erro ao criar cargo:', err);
+                return res.status(500).json({ message: 'Erro ao cadastrar cargo.' });
+            }
+        });
+    });
+
+    router.post('/admin/cargos/editar', adminLimiter, (req, res) => {
+        const idLimpo = parseIdPositivo(req.body?.cargoId);
+        const nomeLimpo = String(req.body?.nome || '').trim();
+
+        if (!idLimpo || !nomeLimpo) {
+            return res.status(400).json({ message: 'Informe um ID válido e o novo nome do cargo.' });
+        }
+
+        autenticarAdmin(req.body, async (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            try {
+                await garantirTabelasCargosEDepartamentos();
+                const atualRows = await queryProm('SELECT Id, Nome FROM Cargos WHERE Id = ? LIMIT 1', [idLimpo]);
+                if (!atualRows || atualRows.length === 0) {
+                    return res.status(404).json({ message: 'Cargo não encontrado.' });
+                }
+
+                const nomeAntigo = atualRows[0].Nome;
+                const duplicado = await queryProm(
+                    'SELECT Id FROM Cargos WHERE LOWER(TRIM(Nome)) = LOWER(?) AND Id <> ? LIMIT 1',
+                    [nomeLimpo, idLimpo]
+                );
+                if (duplicado && duplicado.length > 0) {
+                    return res.status(409).json({ message: 'Já existe outro cargo com este nome.' });
+                }
+
+                await queryProm('UPDATE Cargos SET Nome = ? WHERE Id = ?', [nomeLimpo, idLimpo]);
+                await queryProm(
+                    'UPDATE Usuario SET Cargo = ? WHERE LOWER(TRIM(Cargo)) = LOWER(?)',
+                    [nomeLimpo, nomeAntigo]
+                );
+
+                registrarAuditoriaAdmin(admin, 'EDITAR_CARGO', `id=${idLimpo}, de=${nomeAntigo}, para=${nomeLimpo}`);
+                return res.json({ message: `Cargo atualizado para "${nomeLimpo}".` });
+            } catch (err) {
+                console.error('Erro ao editar cargo:', err);
+                return res.status(500).json({ message: 'Erro ao atualizar cargo.' });
+            }
+        });
+    });
+
+    router.post('/admin/cargos/excluir', adminLimiter, (req, res) => {
+        const idLimpo = parseIdPositivo(req.body?.cargoId);
+        if (!idLimpo) {
+            return res.status(400).json({ message: 'Informe um ID válido do cargo para exclusão.' });
+        }
+
+        autenticarAdmin(req.body, async (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            try {
+                await garantirTabelasCargosEDepartamentos();
+                const rows = await queryProm('SELECT Id, Nome FROM Cargos WHERE Id = ? LIMIT 1', [idLimpo]);
+                if (!rows || rows.length === 0) {
+                    return res.status(404).json({ message: 'Cargo não encontrado.' });
+                }
+
+                const nomeCargo = rows[0].Nome;
+                const emUso = await queryProm(
+                    'SELECT COUNT(*) AS total FROM Usuario WHERE LOWER(TRIM(Cargo)) = LOWER(?)',
+                    [nomeCargo]
+                );
+                if (Number(emUso?.[0]?.total || 0) > 0) {
+                    return res.status(409).json({
+                        message: `Não é possível excluir o cargo "${nomeCargo}" pois há usuários vinculados a ele.`,
+                    });
+                }
+
+                await queryProm('DELETE FROM Cargos WHERE Id = ?', [idLimpo]);
+                registrarAuditoriaAdmin(admin, 'EXCLUIR_CARGO', `id=${idLimpo}, nome=${nomeCargo}`);
+                return res.json({ message: `Cargo "${nomeCargo}" removido com sucesso.` });
+            } catch (err) {
+                console.error('Erro ao excluir cargo:', err);
+                return res.status(500).json({ message: 'Erro ao excluir cargo.' });
+            }
+        });
+    });
+
+    router.post('/admin/departamentos/listar', adminLimiter, (req, res) => {
+        autenticarAdmin(req.body, async (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            try {
+                await garantirTabelasCargosEDepartamentos();
+                const departamentos = await queryProm('SELECT Id, Nome FROM Departamentos ORDER BY Nome ASC');
+                return res.json({ departamentos: departamentos || [] });
+            } catch (err) {
+                console.error('Erro ao listar departamentos:', err);
+                return res.status(500).json({ message: 'Erro ao buscar departamentos cadastrados.' });
+            }
+        });
+    });
+
+    router.post('/admin/departamentos/criar', adminLimiter, (req, res) => {
+        const nomeLimpo = String(req.body?.nome || '').trim();
+        if (!nomeLimpo) {
+            return res.status(400).json({ message: 'Informe o nome do departamento.' });
+        }
+
+        autenticarAdmin(req.body, async (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            try {
+                await garantirTabelasCargosEDepartamentos();
+                const duplicado = await queryProm(
+                    'SELECT Id FROM Departamentos WHERE LOWER(TRIM(Nome)) = LOWER(?) LIMIT 1',
+                    [nomeLimpo]
+                );
+                if (duplicado && duplicado.length > 0) {
+                    return res.status(409).json({ message: 'Já existe um departamento cadastrado com este nome.' });
+                }
+
+                const result = await queryProm('INSERT INTO Departamentos (Nome) VALUES (?)', [nomeLimpo]);
+                registrarAuditoriaAdmin(admin, 'CRIAR_DEPARTAMENTO', `id=${result.insertId}, nome=${nomeLimpo}`);
+                return res.status(201).json({
+                    message: `Departamento "${nomeLimpo}" cadastrado com sucesso.`,
+                    id: result.insertId,
+                });
+            } catch (err) {
+                console.error('Erro ao criar departamento:', err);
+                return res.status(500).json({ message: 'Erro ao cadastrar departamento.' });
+            }
+        });
+    });
+
+    router.post('/admin/departamentos/editar', adminLimiter, (req, res) => {
+        const idLimpo = parseIdPositivo(req.body?.departamentoId);
+        const nomeLimpo = String(req.body?.nome || '').trim();
+
+        if (!idLimpo || !nomeLimpo) {
+            return res.status(400).json({ message: 'Informe um ID válido e o novo nome do departamento.' });
+        }
+
+        autenticarAdmin(req.body, async (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            try {
+                await garantirTabelasCargosEDepartamentos();
+                const atualRows = await queryProm('SELECT Id, Nome FROM Departamentos WHERE Id = ? LIMIT 1', [idLimpo]);
+                if (!atualRows || atualRows.length === 0) {
+                    return res.status(404).json({ message: 'Departamento não encontrado.' });
+                }
+
+                const nomeAntigo = atualRows[0].Nome;
+                const duplicado = await queryProm(
+                    'SELECT Id FROM Departamentos WHERE LOWER(TRIM(Nome)) = LOWER(?) AND Id <> ? LIMIT 1',
+                    [nomeLimpo, idLimpo]
+                );
+                if (duplicado && duplicado.length > 0) {
+                    return res.status(409).json({ message: 'Já existe outro departamento com este nome.' });
+                }
+
+                await queryProm('UPDATE Departamentos SET Nome = ? WHERE Id = ?', [nomeLimpo, idLimpo]);
+                await queryProm(
+                    'UPDATE Usuario SET Departamento = ? WHERE LOWER(TRIM(Departamento)) = LOWER(?)',
+                    [nomeLimpo, nomeAntigo]
+                );
+
+                registrarAuditoriaAdmin(admin, 'EDITAR_DEPARTAMENTO', `id=${idLimpo}, de=${nomeAntigo}, para=${nomeLimpo}`);
+                return res.json({ message: `Departamento atualizado para "${nomeLimpo}".` });
+            } catch (err) {
+                console.error('Erro ao editar departamento:', err);
+                return res.status(500).json({ message: 'Erro ao atualizar departamento.' });
+            }
+        });
+    });
+
+    router.post('/admin/departamentos/excluir', adminLimiter, (req, res) => {
+        const idLimpo = parseIdPositivo(req.body?.departamentoId);
+        if (!idLimpo) {
+            return res.status(400).json({ message: 'Informe um ID válido do departamento para exclusão.' });
+        }
+
+        autenticarAdmin(req.body, async (authErr, admin) => {
+            if (authErr) return res.status(500).json({ message: 'Erro ao validar permissão administrativa.' });
+            if (!admin) return res.status(403).json({ message: 'Acesso negado. Credenciais de administrador inválidas.' });
+
+            try {
+                await garantirTabelasCargosEDepartamentos();
+                const rows = await queryProm('SELECT Id, Nome FROM Departamentos WHERE Id = ? LIMIT 1', [idLimpo]);
+                if (!rows || rows.length === 0) {
+                    return res.status(404).json({ message: 'Departamento não encontrado.' });
+                }
+
+                const nomeDepto = rows[0].Nome;
+                const emUso = await queryProm(
+                    'SELECT COUNT(*) AS total FROM Usuario WHERE LOWER(TRIM(Departamento)) = LOWER(?)',
+                    [nomeDepto]
+                );
+                if (Number(emUso?.[0]?.total || 0) > 0) {
+                    return res.status(409).json({
+                        message: `Não é possível excluir o departamento "${nomeDepto}" pois há usuários vinculados a ele.`,
+                    });
+                }
+
+                await queryProm('DELETE FROM Departamentos WHERE Id = ?', [idLimpo]);
+                registrarAuditoriaAdmin(admin, 'EXCLUIR_DEPARTAMENTO', `id=${idLimpo}, nome=${nomeDepto}`);
+                return res.json({ message: `Departamento "${nomeDepto}" removido com sucesso.` });
+            } catch (err) {
+                console.error('Erro ao excluir departamento:', err);
+                return res.status(500).json({ message: 'Erro ao excluir departamento.' });
+            }
         });
     });
 
