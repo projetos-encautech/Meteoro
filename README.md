@@ -25,7 +25,7 @@ Meteoro/
 
 ## Frontend (`meteoro-front`)
 
-A aplicação frontend utiliza **React** com **Vite** e é organizada em camadas para manter clareza e manutenibilidade:
+A aplicação frontend utiliza **React** com **Vite** (`vite.config.mjs`, com build configurado para `build/`) e é organizada em camadas para manter clareza e manutenibilidade:
 
 ```text
 meteoro-front/
@@ -47,7 +47,7 @@ meteoro-front/
 │   │   ├── Relogio.jsx
 │   │   ├── Sidebar.css
 │   │   └── Sidebar.jsx
-│   ├── img/                    # Imagens e ativos visuais
+│   ├── img/                    # Imagens e ativos visuais (ex.: Logo.png)
 │   ├── services/               # adminService.js, api.js, authService.js, pontoUsuarioService.js, presencaService.js
 │   ├── utils/                  # adminHelpers.js, authHelpers.js, pontoUsuarioHelpers.js, presencaHelpers.js
 │   ├── App.css
